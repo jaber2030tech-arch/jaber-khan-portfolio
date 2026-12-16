@@ -1,0 +1,30 @@
+name: Unzip portfolio
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract project files
+        run: |
+          set -e
+          mkdir -p /tmp/extract
+          unzip -o jaber-khan-portfolio-v3.zip -d /tmp/extract
+          rm -rf /tmp/extract/__MACOSX
+          pkg=$(find /tmp/extract -maxdepth 3 -name package.json | head -n 1)
+          test -n "$pkg"
+          src=$(dirname "$pkg")
+          echo "Source directory: $src"
+          ls -la "$src"
+          cp -a "$src"/. .
+          rm -f jaber-khan-portfolio-v3.zip
+          rm -f .github/workflows/unzip.yml
+          find . -name .DS_Store -delete
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "Add portfolio project files"
+          git push

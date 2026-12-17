@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowDown, ArrowRight, ArrowUpRight, Briefcase, CalendarBlank, CheckCircle, Clock, DownloadSimple, EnvelopeSimple, FacebookLogo, GithubLogo, GraduationCap, LinkedinLogo, List, MapPin, Moon, Phone, Printer, Sparkle, Sun, Trophy, WhatsappLogo, X, ShareIcon, LinkIcon, CheckIcon, TelegramIcon, XLogo } from './icons.js';
 import { mergeContent, uid } from './data.js';
@@ -7,6 +8,9 @@ import { SectionHead, fmtDate } from './ui.jsx';
 const Admin = React.lazy(() => import('./Admin.jsx'));
 
 const CONTENT_KEY='jaber-portfolio-content-v1', MSG_KEY='jaber-portfolio-messages-v1';
+// Share links always use the domain the visitor is actually on, so they stay
+// correct if the site moves (e.g. -live domain -> plain domain later).
+const siteOrigin=()=>typeof location!=='undefined'?location.origin:'https://jaber-khan-portfolio-live.vercel.app';
 const load=(k,f)=>{ try{ const v=JSON.parse(localStorage.getItem(k)); return v??f; }catch{ return f; } };
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -120,12 +124,44 @@ export default function App(){
     return ()=>{ cancelled=true; };
   },[authed]);
 
+  // Spotlight/magic-card glow: pointer position -> CSS vars on the card
+  // under the pointer (desktop only, single rAF, transform-free paint).
+  useEffect(()=>{
+    if(reducedMotion() || !matchMedia('(pointer:fine)').matches) return;
+    let raf=0, ev=null;
+    const apply=()=>{ raf=0; if(!ev) return;
+      const card=ev.target.closest?.('.spot');
+      if(!card) return;
+      const r=card.getBoundingClientRect();
+      card.style.setProperty('--gx',((ev.clientX-r.left)/r.width*100).toFixed(1)+'%');
+      card.style.setProperty('--gy',((ev.clientY-r.top)/r.height*100).toFixed(1)+'%');
+    };
+    const move=e=>{ ev=e; if(!raf) raf=requestAnimationFrame(apply); };
+    addEventListener('pointermove',move,{passive:true});
+    return ()=>{ cancelAnimationFrame(raf); removeEventListener('pointermove',move); };
+  },[]);
+
   useEffect(()=>{
     document.title = path==='/admin' ? 'Admin — '+content.profile.name : content.site.pages.seoTitle;
     const meta=document.querySelector('meta[name="description"]');
     if(meta) meta.setAttribute('content',content.site.pages.seoDescription);
   },[path,content.profile.name,content.site.pages]);
-  const toggleMode=()=>{ const next=effectiveMode==='dark'?'light':'dark'; setMode(next); localStorage.setItem('jaber-theme-mode',next); };
+  const toggleMode=useCallback((origin)=>{
+    const next=effectiveMode==='dark'?'light':'dark';
+    const apply=()=>{ setMode(next); localStorage.setItem('jaber-theme-mode',next); };
+    // Circular reveal from the pull-cord knob (View Transitions API);
+    // instant fallback everywhere else / reduced motion.
+    if(origin && document.startViewTransition && !reducedMotion()){
+      const r=Math.hypot(Math.max(origin.x,innerWidth-origin.x),Math.max(origin.y,innerHeight-origin.y));
+      const root=document.documentElement;
+      root.style.setProperty('--vt-x',origin.x+'px');
+      root.style.setProperty('--vt-y',origin.y+'px');
+      root.style.setProperty('--vt-r',r+'px');
+      root.classList.add('vt-circle');
+      const vt=document.startViewTransition(()=>flushSync(apply));
+      vt.finished.finally(()=>root.classList.remove('vt-circle'));
+    } else apply();
+  },[effectiveMode]);
 
   async function login(email,password){
     if(firebaseConfigured){
@@ -163,6 +199,7 @@ export default function App(){
   return <div className={`app ${effectiveMode}`} style={style}>
     <ScrollProgress/><CursorFollower/>
     <Nav content={content} path={path} navigate={navigate} mode={effectiveMode} toggleMode={toggleMode} menuOpen={menuOpen} setMenuOpen={setMenuOpen}/>
+    <PullCord mode={effectiveMode} toggleMode={toggleMode} hidden={menuOpen}/>
     <motion.main key={path} initial={{opacity:0,y:18,scale:.998}} animate={{opacity:1,y:0,scale:1}} transition={{duration:.42,ease:[.22,1,.36,1]}}>
       {renderPage(path,content,navigate,sendMessage)}
     </motion.main>
@@ -192,10 +229,19 @@ function navItems(content){
 
 function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
   const [scrolled,setScrolled]=useState(false);
+  const [hidden,setHidden]=useState(false);
   const h=content.site.header; const items=navItems(content);
-  useEffect(()=>{ let last=false; const on=()=>{ const v=scrollY>24; if(v!==last){ last=v; setScrolled(v); } }; on(); addEventListener('scroll',on,{passive:true}); return ()=>removeEventListener('scroll',on); },[]);
+  useEffect(()=>{ let lastY=scrollY,last=false,lastH=false;
+    const on=()=>{ const y=scrollY, v=y>24;
+      if(v!==last){ last=v; setScrolled(v); }
+      // Hide while scrolling down (past the hero top), reveal on scroll up.
+      const hide=!menuOpen && y>220 && y>lastY+4 ? true
+        : (y<lastY-4 || y<=220 || menuOpen) ? false : lastH;
+      if(hide!==lastH){ lastH=hide; setHidden(hide); }
+      lastY=y; };
+    on(); addEventListener('scroll',on,{passive:true}); return ()=>removeEventListener('scroll',on); },[menuOpen]);
   return <>
-    <header className={`nav-wrap ${scrolled?'scrolled':''}`}><nav className="nav-pill">
+    <header className={`nav-wrap ${scrolled?'scrolled':''} ${hidden&&!menuOpen?'nav-hidden':''}`}><nav className="nav-pill">
       <Link to="/" navigate={navigate} className="brand"><span className="brand-mark">{h.monogram}</span><span className="brand-name">{content.profile.shortName}</span></Link>
       <div className="nav-links">{items.map(([to,label])=>{
         const active=path===to||path.startsWith(to+'/');
@@ -204,7 +250,7 @@ function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
           <span className="nav-label">{label}</span></Link>;
       })}</div>
       <div className="nav-actions">
-        <button className="icon-circle" onClick={toggleMode} aria-label="Toggle light and dark mode"><span key={mode} className="theme-icon">{mode==='dark'?<Sun size={18}/>:<Moon size={18}/>}</span></button>
+        <button className="icon-circle" onClick={e=>{const r=e.currentTarget.getBoundingClientRect();toggleMode({x:r.left+r.width/2,y:r.top+r.height/2});}} aria-label="Toggle light and dark mode" aria-pressed={mode==='dark'}><span key={mode} className="theme-icon">{mode==='dark'?<Sun size={18}/>:<Moon size={18}/>}</span></button>
         <Link to="/contact" navigate={navigate} className="btn primary small nav-cta">{h.letsTalk} <ArrowUpRight size={16}/></Link>
         <button className="icon-circle menu-btn" onClick={()=>setMenuOpen(!menuOpen)} aria-label="Open menu">{menuOpen?<X size={20}/>:<List size={20}/>}</button>
       </div>
@@ -214,6 +260,84 @@ function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
       <p>{content.profile.email}</p>
     </motion.div>}</AnimatePresence>
   </>;
+}
+
+// Pull-cord theme toggle (original implementation): drag the knob down
+// past the threshold (or click / press Enter) to flip light<->dark, with
+// a spring retract + gentle sway. Knob is a real button for keyboard/AT.
+function PullCord({mode,toggleMode,hidden}){
+  const wrapRef=useRef(null), knobRef=useRef(null);
+  const drag=useRef(null); const suppressClick=useRef(false);
+  const [hint,setHint]=useState(true);
+  useEffect(()=>{ const t=setTimeout(()=>setHint(false),5200); return ()=>clearTimeout(t); },[]);
+  const setPull=(dy,dx=0)=>{
+    const el=wrapRef.current; if(!el) return;
+    el.style.setProperty('--pull',dy+'px');
+    el.style.setProperty('--sway',(dx*.06).toFixed(2)+'deg');
+  };
+  const fire=()=>{
+    const r=knobRef.current?.getBoundingClientRect();
+    toggleMode(r?{x:r.left+r.width/2,y:r.top+r.height/2}:null);
+    setHint(false);
+  };
+  const down=e=>{
+    drag.current={y:e.clientY,x:e.clientX,dy:0,fired:false};
+    wrapRef.current?.classList.add('cord-dragging');
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const move=e=>{
+    const d=drag.current; if(!d) return;
+    d.dy=Math.max(0,Math.min(96,e.clientY-d.y));
+    setPull(d.dy,e.clientX-d.x);
+    if(d.dy>56 && !d.fired){ d.fired=true; suppressClick.current=true; fire(); }
+  };
+  const up=()=>{
+    const d=drag.current; drag.current=null;
+    wrapRef.current?.classList.remove('cord-dragging');
+    if(d && d.dy>6) suppressClick.current=true;
+    setPull(0,0);
+  };
+  const click=()=>{ if(suppressClick.current){ suppressClick.current=false; return; } fire(); };
+  return <div ref={wrapRef} className={`pull-cord ${hidden?'cord-hidden':''}`} aria-hidden={hidden||undefined}>
+    <span className="cord-line" aria-hidden="true"/>
+    <button ref={knobRef} type="button" className="cord-knob" onClick={click}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      aria-pressed={mode==='dark'}
+      aria-label={mode==='dark'?'Pull to switch to light mode':'Pull to switch to dark mode'}
+      title={mode==='dark'?'Pull for light':'Pull for dark'}>
+      {mode==='dark'?<Sun size={19}/>:<Moon size={19}/>}
+    </button>
+    {hint && <span className="cord-hint" aria-hidden="true">Pull</span>}
+  </div>;
+}
+
+// Magnetic wrapper (desktop fine-pointer only): child eases a few px
+// toward the pointer and springs back on leave. Transform only.
+function Magnetic({children}){
+  const ref=useRef(null);
+  useEffect(()=>{
+    const el=ref.current;
+    if(!el || reducedMotion() || !matchMedia('(pointer:fine)').matches) return;
+    let raf=0;
+    const move=e=>{ const r=el.getBoundingClientRect();
+      const dx=(e.clientX-(r.left+r.width/2))*.22, dy=(e.clientY-(r.top+r.height/2))*.32;
+      cancelAnimationFrame(raf);
+      raf=requestAnimationFrame(()=>{ el.style.transform=`translate(${dx.toFixed(1)}px,${dy.toFixed(1)}px)`; }); };
+    const leave=()=>{ cancelAnimationFrame(raf); el.style.transform=''; };
+    el.addEventListener('pointermove',move,{passive:true});
+    el.addEventListener('pointerleave',leave);
+    return ()=>{ cancelAnimationFrame(raf);
+      el.removeEventListener('pointermove',move); el.removeEventListener('pointerleave',leave); };
+  },[]);
+  return <span ref={ref} className="magnetic">{children}</span>;
+}
+
+// Blur/split-text entrance: each word rises out of a blur, staggered.
+function SplitWords({text,className='',base=0}){
+  return <span className={className} aria-label={text} role="text">
+    {text.split(' ').map((w,i)=><span key={i} className="split-word" aria-hidden="true"
+      style={{animationDelay:(base+i*90)+'ms'}}>{w}{i<text.split(' ').length-1?'\u00A0':''}</span>)}
+  </span>;
 }
 
 // Elegant mouse follower (desktop fine-pointer only): small dot tracks the
@@ -305,7 +429,7 @@ function RotatingWord({words}){
     const t=setInterval(()=>setI(v=>(v+1)%words.length),2600); return ()=>clearInterval(t); },[words.length]);
   const word=words[i%Math.max(1,words.length)]?.name||'';
   return <span className="rotating-word"><AnimatePresence mode="wait">
-    <motion.span key={word} initial={{y:'110%',opacity:0}} animate={{y:0,opacity:1}} exit={{y:'-110%',opacity:0}} transition={{duration:.45,ease:[.22,1,.36,1]}}>{word}</motion.span>
+    <motion.span key={word} initial={{y:'110%',opacity:0,filter:'blur(6px)'}} animate={{y:0,opacity:1,filter:'blur(0px)'}} exit={{y:'-110%',opacity:0,filter:'blur(6px)'}} transition={{duration:.45,ease:[.22,1,.36,1]}}>{word}</motion.span>
   </AnimatePresence></span>;
 }
 
@@ -342,13 +466,13 @@ function Home({content,navigate,sendMessage}){
         <div className="hero-copy">
           {hero.showBadge && <p className="availability hero-anim"><span className="pulse-dot"/>{p.availability}</p>}
           <p className="greeting hero-anim">{p.greeting}</p>
-          <h1 className="hero-title hero-anim">{hero.nameLine1}<br/><span className="accent-word">{hero.nameAccent}
+          <h1 className="hero-title"><SplitWords text={hero.nameLine1}/><br/><span className="accent-word split-accent">{hero.nameAccent}
             <svg className="underline-draw" viewBox="0 0 320 22" preserveAspectRatio="none" aria-hidden="true"><path d="M6 15 C 90 5, 220 4, 314 11" fill="none" strokeWidth="7" strokeLinecap="round" strokeDasharray="320"/></svg>
           </span></h1>
           <p className="hero-role hero-anim">{p.role} · {hero.focusPrefix} <RotatingWord words={hero.focusWords}/></p>
           <p className="hero-intro hero-anim">{p.intro}</p>
           <div className="hero-actions hero-anim">
-            <Link to="/about" navigate={navigate} className="btn primary">{hero.ctaPrimary} <ArrowRight size={17}/></Link>
+            <Magnetic><Link to="/about" navigate={navigate} className="btn primary">{hero.ctaPrimary} <ArrowRight size={17}/></Link></Magnetic>
             <Link to="/cv" navigate={navigate} className="btn ghost"><DownloadSimple size={17}/> {hero.ctaSecondary}</Link>
           </div>
           <div className="hero-anim"><Socials profile={p}/></div>
@@ -385,7 +509,7 @@ function Home({content,navigate,sendMessage}){
         <div className="reveal reveal-left"><p className="eyebrow"><span/> {sec.aboutEyebrow}</p><h2>{p.aboutTitle}</h2><p className="section-text">{p.aboutText}</p>
           <Link to="/about" navigate={navigate} className="text-link">{sec.aboutLink} <ArrowRight size={16}/></Link></div>
         <div className="highlight-stack">{content.highlights.map((h,i)=>
-          <div key={h.id} className={`highlight-card reveal reveal-scale delay-${i%3}`}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
+          <div key={h.id} className={`highlight-card spot reveal reveal-scale delay-${i%3}`}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
       </div>
     </section>
 
@@ -394,7 +518,7 @@ function Home({content,navigate,sendMessage}){
     <section className="section projects-section">
       <div className="container"><div className="section-row"><SectionHead eyebrow={sec.projectsEyebrow} title={sec.projectsHeading} text={sec.projectsText}/><Link to="/projects" navigate={navigate} className="btn ghost">{sec.projectsLink} <ArrowRight size={16}/></Link></div></div>
       {projects.length
-        ? <ProjectMarquee projects={projects} navigate={navigate} shareLabels={content.site.pages}/>
+        ? <BlindsProjects projects={projects} navigate={navigate} shareLabels={content.site.pages}/>
         : <div className="container"><div className="empty-box">{sec.projectsEmpty}</div></div>}
     </section>
 
@@ -424,40 +548,65 @@ function Home({content,navigate,sendMessage}){
   </>;
 }
 
-function ProjectMarquee({projects,navigate,shareLabels}){
-  // CSS transform animation (compositor-friendly), pauses on hover/touch
-  // and when off-screen via content-visibility in CSS. No rAF scrollLeft.
-  const doubled=[...projects,...projects];
-  return <div className="project-marquee">
-    <div className="project-track">
-      {doubled.map((pr,i)=><ProjectCard key={pr.id+'-'+i} project={pr} navigate={navigate} shareLabels={shareLabels}/>)}
+function BlindsProjects({projects,navigate,shareLabels}){
+  // Featured projects as expanding "blinds" panels on desktop
+  // (hover/focus widens a panel, click opens it); on mobile the same
+  // markup becomes a swipeable snap row with prev/next controls.
+  const items=[...projects].sort((a,b)=>(b.featured?1:0)-(a.featured?1:0)).slice(0,5);
+  const [active,setActive]=useState(0);
+  const trackRef=useRef(null);
+  const scrollBy=dir=>{ const el=trackRef.current; if(el) el.scrollBy({left:dir*Math.min(360,el.clientWidth*.85),behavior:reducedMotion()?'auto':'smooth'}); };
+  return <div className="container blinds-wrap reveal">
+    <div className="blinds" ref={trackRef} role="list">
+      {items.map((pr,i)=><article key={pr.id} role="listitem"
+        className={`blind spot ${i===active?'blind-active':''}`}
+        onMouseEnter={()=>setActive(i)} onFocus={()=>setActive(i)}>
+        <Link to={`/projects/${pr.id}`} navigate={navigate} className="blind-link" data-cursor="View"
+          aria-label={pr.title} draggable={false}>
+          <span className="blind-media"><Thumb image={pr.image} title={pr.title} category={pr.category}/></span>
+          <span className="blind-shade" aria-hidden="true"/>
+          <span className="blind-index" aria-hidden="true">{String(i+1).padStart(2,'0')}</span>
+          <span className="blind-body">
+            <span className="blind-cat">{pr.category}</span>
+            <span className="blind-title">{pr.title}</span>
+            <span className="blind-desc clamp-3">{pr.description}</span>
+            <span className="blind-tags">{(pr.tags||[]).slice(0,3).map(t=><i key={t}>{t}</i>)}</span>
+          </span>
+          <span className="blind-arrow" aria-hidden="true"><ArrowUpRight size={18}/></span>
+        </Link>
+        <ShareBar compact url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} labels={shareLabels}/>
+      </article>)}
+    </div>
+    <div className="blinds-controls">
+      <button type="button" className="icon-circle" onClick={()=>scrollBy(-1)} aria-label="Previous projects">←</button>
+      <button type="button" className="icon-circle" onClick={()=>scrollBy(1)} aria-label="Next projects">→</button>
     </div>
   </div>;
 }
 function ProjectCard({project,navigate,shareLabels}){
-  return <article className="project-card">
+  return <article className="project-card spot">
     <Link to={`/projects/${project.id}`} navigate={navigate} className="card-link" data-cursor="View" draggable={false}>
       <div className="card-media"><Thumb image={project.image} title={project.title} category={project.category}/><span className="card-arrow"><ArrowUpRight size={18}/></span></div>
       <div className="card-body"><p className="card-meta">{project.category} · {fmtDate(project.date)}</p><h3>{project.title}</h3><p className="clamp-3">{project.description}</p>
       <div className="tags">{(project.tags||[]).map(t=><span key={t}>{t}</span>)}</div></div>
     </Link>
-    <ShareBar compact url={`https://jaber-khan-portfolio.vercel.app/projects/${project.id}`} title={project.title} text={project.description} labels={shareLabels}/></article>;
+    <ShareBar compact url={`${siteOrigin()}/projects/${project.id}`} title={project.title} text={project.description} labels={shareLabels}/></article>;
 }
 function BlogCard({blog,navigate,index=0,readMore='Read more',shareLabels}){
-  return <article className={`blog-card reveal reveal-scale delay-${index%3}`}>
+  return <article className={`blog-card spot reveal reveal-scale delay-${index%3}`}>
     <Link to={`/blog/${blog.slug}`} navigate={navigate} className="card-link" data-cursor="Read">
       <div className="card-media"><Thumb image={blog.image} title={blog.title} category={blog.category}/>
         <span className="date-pill">{fmtDate(blog.date)} · {blog.readTime}</span></div>
       <div className="card-body"><p className="card-meta">{blog.category}</p><h3>{blog.title}</h3><p className="clamp-3">{blog.excerpt}</p>
       <span className="card-foot"><span className="text-link">{readMore} <ArrowRight size={15}/></span></span></div>
     </Link>
-    <ShareBar compact url={`https://jaber-khan-portfolio.vercel.app/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={shareLabels}/></article>;
+    <ShareBar compact url={`${siteOrigin()}/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={shareLabels}/></article>;
 }
 function SkillCards({skills}){
   const [open,setOpen]=useState(null);
   return <div className="skill-list">{skills.map((s,i)=>{
     const isOpen=open===s.id;
-    return <div key={s.id} className={`skill-row reveal ${isOpen?'open':''}`}>
+    return <div key={s.id} className={`skill-row spot reveal ${isOpen?'open':''}`}>
       <button className="skill-row-head" onClick={()=>setOpen(isOpen?null:s.id)} aria-expanded={isOpen}>
         <span className="row-num">{String(i+1).padStart(2,'0')}</span>
         <span className="row-title">{s.name}</span>
@@ -478,7 +627,7 @@ function ExperienceCards({items}){
   const [open,setOpen]=useState(null);
   return <div className="skill-list">{items.map((x,i)=>{
     const isOpen=open===x.id;
-    return <div key={x.id} className={`skill-row reveal ${isOpen?'open':''}`}>
+    return <div key={x.id} className={`skill-row spot reveal ${isOpen?'open':''}`}>
       <button className="skill-row-head" onClick={()=>setOpen(isOpen?null:x.id)} aria-expanded={isOpen}>
         <span className="row-num">{String(i+1).padStart(2,'0')}</span>
         <span className="row-title">{x.role}<small>{x.organization}</small></span>
@@ -510,7 +659,7 @@ function About({content,navigate}){
         <div className="reveal"><h2>{pg.introHeading}</h2><p className="lead">{p.aboutText}</p></div>
         <div className="reveal"><h2>{pg.objectiveHeading}</h2><p>{p.objective}</p></div>
         <div className="reveal"><h2>{pg.interestsHeading}</h2><div className="tags big">{p.interests.map(x=><span key={x}>{x}</span>)}</div></div>
-        <div className="highlight-grid">{content.highlights.map((h,i)=><div className="highlight-card reveal" key={h.id}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
+        <div className="highlight-grid">{content.highlights.map((h,i)=><div className="highlight-card spot reveal" key={h.id}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
       </div>
     </section>
     <section className="section container"><SectionHead eyebrow={sec.skillsEyebrow} title={sec.skillsHeading} text={sec.skillsText}/>
@@ -520,7 +669,7 @@ function About({content,navigate}){
       <Timeline title={pg.educationHeading} icon={GraduationCap} items={content.education.map(x=>({title:x.degree,sub:x.institution,period:x.period,text:x.description}))} empty={pg.educationEmpty}/>
     </div></section>
     {content.achievements.length>0 && <section className="section container"><SectionHead eyebrow={pg.achievementsEyebrow} title={pg.achievementsHeading}/>
-      <div className="highlight-grid">{content.achievements.map(a=><div className="highlight-card reveal" key={a.id}><Trophy size={24}/><h3>{a.title}</h3><p className="card-meta">{a.date}</p><p>{a.description}</p></div>)}</div></section>}
+      <div className="highlight-grid">{content.achievements.map(a=><div className="highlight-card spot reveal" key={a.id}><Trophy size={24}/><h3>{a.title}</h3><p className="card-meta">{a.date}</p><p>{a.description}</p></div>)}</div></section>}
     <section className="container"><div className="cta-panel reveal reveal-scale"><h2>{sec.ctaHeading}</h2><p>{sec.ctaText}</p><Link to="/contact" navigate={navigate} className="btn light">{sec.ctaButton} <ArrowRight size={17}/></Link></div></section>
   </div>;
 }
@@ -537,7 +686,6 @@ function Timeline({title,icon:Icon,items,empty}){
 }
 
 
-const SITE_URL='https://jaber-khan-portfolio.vercel.app';
 function ShareBar({url,title,text='',labels={},compact=false}){
   const [copied,setCopied]=useState(false);
   const u=encodeURIComponent(url), ti=encodeURIComponent(title), tx=encodeURIComponent(text?title+' — '+text:title);
@@ -626,7 +774,7 @@ function BlogDetail({content,navigate,slug}){
     <div className="article-body reveal">{blog.body.split(/\n\s*\n/).map((para,i)=>para.startsWith('## ')
       ? <h2 key={i}>{para.replace(/^##\s+/,'')}</h2> : <p key={i}>{para}</p>)}</div>
     <div className="tags big">{(blog.tags||[]).map(t=><span key={t}>#{t}</span>)}</div>
-    <ShareBar url={`https://jaber-khan-portfolio.vercel.app/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={pg}/>
+    <ShareBar url={`${siteOrigin()}/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={pg}/>
   </article>
   {related.length>0 && <section className="section container"><SectionHead eyebrow={pg.keepReadingEyebrow} title={pg.keepReadingHeading}/><div className="blog-grid">{related.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore} shareLabels={content.site.pages}/>)}</div></section>}
   </div>;
@@ -642,7 +790,7 @@ function ProjectDetail({content,navigate,id}){
     <div className="article-media reveal"><Thumb image={pr.image} title={pr.title} category={pr.category}/></div>
     <div className="article-body reveal">{(pr.details||pr.description).split(/\n\s*\n/).map((x,i)=><p key={i}>{x}</p>)}</div>
     <div className="tags big">{(pr.tags||[]).map(t=><span key={t}>{t}</span>)}</div>
-    <ShareBar url={`https://jaber-khan-portfolio.vercel.app/projects/${pr.id}`} title={pr.title} text={pr.description} labels={pg}/>
+    <ShareBar url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} labels={pg}/>
     {pr.link && (pr.link.startsWith('/') ? <button className="btn primary" onClick={()=>navigate(pr.link)}>{pg.openProject} <ArrowRight size={17}/></button>
       : <a className="btn primary" href={pr.link} target="_blank" rel="noreferrer">{pg.visitProject} <ArrowUpRight size={17}/></a>)}
   </section></div>;

@@ -1,15 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import Lenis from 'lenis';
-import { ArrowDown, ArrowRight, ArrowUpRight, Briefcase, CalendarBlank, CheckCircle, Clock, DownloadSimple, EnvelopeSimple, FacebookLogo, GithubLogo, GraduationCap, LinkedinLogo, List, MapPin, Moon, Phone, Printer, Sparkle, Sun, Trophy, WhatsappLogo, X } from './icons.js';
+import { ArrowDown, ArrowRight, ArrowUpRight, Briefcase, CalendarBlank, CheckCircle, Clock, DownloadSimple, EnvelopeSimple, FacebookLogo, GithubLogo, GraduationCap, LinkedinLogo, List, MapPin, Moon, Phone, Printer, Sparkle, Sun, Trophy, WhatsappLogo, X, ShareIcon, LinkIcon, CheckIcon, TelegramIcon, XLogo } from './icons.js';
 import { mergeContent, uid } from './data.js';
 import { firebaseConfigured, getFirebase } from './firebase.js';
 import { SectionHead, fmtDate } from './ui.jsx';
 const Admin = React.lazy(() => import('./Admin.jsx'));
 
-gsap.registerPlugin(ScrollTrigger);
 const CONTENT_KEY='jaber-portfolio-content-v1', MSG_KEY='jaber-portfolio-messages-v1';
 const load=(k,f)=>{ try{ const v=JSON.parse(localStorage.getItem(k)); return v??f; }catch{ return f; } };
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -22,7 +18,7 @@ export default function App(){
   const [authed,setAuthed]=useState(()=>sessionStorage.getItem('jaber-admin')==='1');
   const [mode,setMode]=useState(()=>localStorage.getItem('jaber-theme-mode')||null);
   const [menuOpen,setMenuOpen]=useState(false);
-  const firstSave=useRef(true); const messagesRef=useRef(messages); messagesRef.current=messages;
+  const firstSave=useRef(true); const remoteDoc=useRef(undefined); const seededRef=useRef(false); const messagesRef=useRef(messages); messagesRef.current=messages;
   const effectiveMode=mode||content.theme.mode||'light';
 
   const navigate=useCallback((to)=>{ if(to!==location.pathname) history.pushState({},'',to); setPath(to); setMenuOpen(false); window.scrollTo({top:0}); },[]);
@@ -39,25 +35,42 @@ export default function App(){
     }
   },[authed]);
 
-  useEffect(()=>{
-    if(reducedMotion()) return;
-    const lenis=new Lenis({ duration:1.15, smoothWheel:true });
-    let raf; const loop=(t)=>{ lenis.raf(t); raf=requestAnimationFrame(loop); }; raf=requestAnimationFrame(loop);
-    lenis.on('scroll',ScrollTrigger.update);
-    return ()=>{ cancelAnimationFrame(raf); lenis.destroy(); };
-  },[]);
+  // Native scrolling only: Lenis + rAF loops made scrolling laggy on phones.
 
+  // Reveal-on-scroll that can NEVER strand content invisible:
+  // observe current + future .reveal nodes (page transitions mount the new
+  // page after this effect runs, and Firestore content can re-render), and
+  // a safety timer forces anything still hidden to show.
   useEffect(()=>{
-    const els=document.querySelectorAll('.reveal:not(.in)');
-    const io=new IntersectionObserver(es=>es.forEach(e=>{ if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target);} }),{threshold:.1});
-    els.forEach(el=>io.observe(el));
-    let ctx;
-    if(!reducedMotion()) ctx=gsap.context(()=>{
-      gsap.fromTo('.hero-anim',{y:40,opacity:0},{y:0,opacity:1,duration:.95,stagger:.09,ease:'power3.out',delay:.05});
-      gsap.fromTo('.hero-photo-card',{clipPath:'inset(100% 0 0 0 round 36px)',opacity:0},{clipPath:'inset(0% 0 0 0 round 36px)',opacity:1,duration:1.1,ease:'power3.out',delay:.25});
-      gsap.fromTo('.underline-draw path',{strokeDashoffset:320},{strokeDashoffset:0,duration:1,ease:'power2.out',delay:.7});
-    });
-    return ()=>{ io.disconnect(); ctx&&ctx.revert(); };
+    const io=new IntersectionObserver(es=>es.forEach(e=>{
+      if(e.isIntersecting){ e.target.classList.add('in'); io.unobserve(e.target); }
+    }),{threshold:.05,rootMargin:'0px 0px 8% 0px'});
+    const watch=()=>document.querySelectorAll('.reveal:not(.in)').forEach(el=>io.observe(el));
+    watch();
+    const mo=new MutationObserver(watch);
+    mo.observe(document.body,{childList:true,subtree:true});
+    const safety=setTimeout(()=>{
+      document.querySelectorAll('.reveal:not(.in)').forEach(el=>{
+        const r=el.getBoundingClientRect();
+        if(r.top < innerHeight*1.6) el.classList.add('in');
+      });
+    },1100);
+    const safety2=setTimeout(()=>document.querySelectorAll('.reveal:not(.in)').forEach(el=>el.classList.add('in')),3200);
+    return ()=>{ io.disconnect(); mo.disconnect(); clearTimeout(safety); clearTimeout(safety2); };
+  },[path]);
+
+  // Pause infinite animations (marquees, aurora, floaty chips) while
+  // off-screen so scrolling never competes with invisible animation work.
+  useEffect(()=>{
+    const sel='.marquee,.project-marquee,.aurora,.photo-blob,.hero-photo-card,.chip-a,.chip-b,.ring-badge .ring-text,.sparkle';
+    const io=new IntersectionObserver(es=>es.forEach(e=>{
+      e.target.classList.toggle('anim-paused',!e.isIntersecting);
+    }),{rootMargin:'120px'});
+    const watch=()=>document.querySelectorAll(sel).forEach(el=>io.observe(el));
+    watch();
+    const mo=new MutationObserver(watch);
+    mo.observe(document.body,{childList:true,subtree:true});
+    return ()=>{ io.disconnect(); mo.disconnect(); };
   },[path]);
 
   useEffect(()=>{
@@ -80,7 +93,7 @@ export default function App(){
     if(!firebaseConfigured) return; let unsubs=[];
     (async()=>{ try{
       const fb=await getFirebase(); const {doc,onSnapshot,collection,query,orderBy}=fb.firestore;
-      unsubs.push(onSnapshot(doc(fb.db,'site','content'),snap=>{ if(snap.exists()) setContentRaw(mergeContent(snap.data())); }));
+      unsubs.push(onSnapshot(doc(fb.db,'site','content'),snap=>{ remoteDoc.current=snap.exists()?snap.data():null; if(snap.exists()) setContentRaw(mergeContent(snap.data())); }));
       unsubs.push(fb.authMod.onAuthStateChanged(fb.auth,user=>setAuthed(!!user)));
       unsubs.push(onSnapshot(query(collection(fb.db,'messages'),orderBy('createdAt','desc')),snap=>{
         if(fb.auth.currentUser) setMessagesRaw(snap.docs.map(d=>({id:d.id,...d.data(),createdAt:d.data().createdAt?.toDate?.().toISOString()||d.data().createdAt})));
@@ -88,6 +101,24 @@ export default function App(){
     }catch{} })();
     return ()=>unsubs.forEach(u=>u&&u());
   },[]);
+
+  // First admin login: seed demo content into Firestore if the document is
+  // missing or was never seeded, so Admin shows editable demo content and
+  // the public site is never blank.
+  useEffect(()=>{
+    if(!firebaseConfigured || !authed || seededRef.current) return;
+    let cancelled=false;
+    (async()=>{ try{
+      // wait briefly for the first snapshot
+      for(let i=0;i<20 && remoteDoc.current===undefined;i++) await new Promise(r=>setTimeout(r,250));
+      if(cancelled || seededRef.current) return;
+      if(remoteDoc.current && remoteDoc.current.seededDemo===true){ seededRef.current=true; return; }
+      const fb=await getFirebase(); const {doc,setDoc,serverTimestamp}=fb.firestore;
+      await setDoc(doc(fb.db,'site','content'),{...mergeContent(remoteDoc.current||null),seededDemo:true,updatedAt:serverTimestamp()});
+      seededRef.current=true;
+    }catch{} })();
+    return ()=>{ cancelled=true; };
+  },[authed]);
 
   useEffect(()=>{
     document.title = path==='/admin' ? 'Admin — '+content.profile.name : content.site.pages.seoTitle;
@@ -130,14 +161,11 @@ export default function App(){
   }
 
   return <div className={`app ${effectiveMode}`} style={style}>
-    <Cursor/><ScrollProgress/>
+    <ScrollProgress/><CursorFollower/>
     <Nav content={content} path={path} navigate={navigate} mode={effectiveMode} toggleMode={toggleMode} menuOpen={menuOpen} setMenuOpen={setMenuOpen}/>
-    <AnimatePresence mode="wait">
-      <motion.div key={path+'-wipe'} className="page-wipe" initial={{scaleY:1}} animate={{scaleY:0}} exit={{scaleY:1}} transition={{duration:.45,ease:[.22,1,.36,1]}}/>
-      <motion.main key={path} initial={{opacity:0,y:20}} animate={{opacity:1,y:0}} exit={{opacity:0,y:-14}} transition={{duration:.45,ease:[.22,1,.36,1]}}>
-        {renderPage(path,content,navigate,sendMessage)}
-      </motion.main>
-    </AnimatePresence>
+    <motion.main key={path} initial={{opacity:0,y:18,scale:.998}} animate={{opacity:1,y:0,scale:1}} transition={{duration:.42,ease:[.22,1,.36,1]}}>
+      {renderPage(path,content,navigate,sendMessage)}
+    </motion.main>
     <Footer content={content} navigate={navigate}/>
     {content.profile.whatsapp && <a className="wa-float" href={`https://wa.me/${content.profile.whatsapp}`} target="_blank" rel="noreferrer" aria-label="Chat on WhatsApp"><WhatsappLogo size={24}/><span>WhatsApp</span></a>}
   </div>;
@@ -147,6 +175,7 @@ function renderPage(path,content,navigate,sendMessage){
   const pg=content.site.pages;
   if(path==='/') return <Home content={content} navigate={navigate} sendMessage={sendMessage}/>;
   if(path==='/about') return <About content={content} navigate={navigate}/>;
+  if(path==='/projects') return <ProjectList content={content} navigate={navigate}/>;
   if(path==='/blog') return <BlogList content={content} navigate={navigate}/>;
   if(path.startsWith('/blog/')) return <BlogDetail content={content} navigate={navigate} slug={decodeURIComponent(path.slice(6))}/>;
   if(path.startsWith('/projects/')) return <ProjectDetail content={content} navigate={navigate} id={decodeURIComponent(path.slice(10))}/>;
@@ -158,13 +187,13 @@ function renderPage(path,content,navigate,sendMessage){
 function Link({to,navigate,className,children,...rest}){ return <a href={to} className={className} onClick={e=>{e.preventDefault();navigate(to);}} {...rest}>{children}</a>; }
 function navItems(content){
   const h=content.site.header;
-  return [['/about',h.navAbout],['/blog',h.navBlog],['/cv',h.navCv],['/contact',h.navContact]];
+  return [['/about',h.navAbout],['/projects',h.navProjects||'Projects'],['/blog',h.navBlog],['/cv',h.navCv],['/contact',h.navContact]];
 }
 
 function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
   const [scrolled,setScrolled]=useState(false);
   const h=content.site.header; const items=navItems(content);
-  useEffect(()=>{ const on=()=>setScrolled(scrollY>24); on(); addEventListener('scroll',on,{passive:true}); return ()=>removeEventListener('scroll',on); },[]);
+  useEffect(()=>{ let last=false; const on=()=>{ const v=scrollY>24; if(v!==last){ last=v; setScrolled(v); } }; on(); addEventListener('scroll',on,{passive:true}); return ()=>removeEventListener('scroll',on); },[]);
   return <>
     <header className={`nav-wrap ${scrolled?'scrolled':''}`}><nav className="nav-pill">
       <Link to="/" navigate={navigate} className="brand"><span className="brand-mark">{h.monogram}</span><span className="brand-name">{content.profile.shortName}</span></Link>
@@ -175,7 +204,7 @@ function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
           <span className="nav-label">{label}</span></Link>;
       })}</div>
       <div className="nav-actions">
-        <button className="icon-circle" onClick={toggleMode} aria-label="Toggle light and dark mode">{mode==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button>
+        <button className="icon-circle" onClick={toggleMode} aria-label="Toggle light and dark mode"><span key={mode} className="theme-icon">{mode==='dark'?<Sun size={18}/>:<Moon size={18}/>}</span></button>
         <Link to="/contact" navigate={navigate} className="btn primary small nav-cta">{h.letsTalk} <ArrowUpRight size={16}/></Link>
         <button className="icon-circle menu-btn" onClick={()=>setMenuOpen(!menuOpen)} aria-label="Open menu">{menuOpen?<X size={20}/>:<List size={20}/>}</button>
       </div>
@@ -187,25 +216,55 @@ function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
   </>;
 }
 
-function Cursor(){
-  const dot=useRef(null), ring=useRef(null);
+// Elegant mouse follower (desktop fine-pointer only): small dot tracks the
+// pointer 1:1, a trailing ring lerps behind it via ONE rAF loop that stops
+// when settled. Native cursor stays visible; ring stays small (34px, 54px
+// with a View/Read label) so it never covers card text like the old disc.
+function CursorFollower(){
+  const dotRef=useRef(null), ringRef=useRef(null), labelRef=useRef(null);
   useEffect(()=>{
-    if(matchMedia('(pointer: coarse)').matches || reducedMotion()) return;
-    let x=innerWidth/2,y=innerHeight/2,rx=x,ry=y,raf;
-    const move=e=>{ x=e.clientX; y=e.clientY; if(dot.current) dot.current.style.transform=`translate(${x}px,${y}px)`; };
-    const loop=()=>{ rx+=(x-rx)*.16; ry+=(y-ry)*.16; if(ring.current) ring.current.style.transform=`translate(${rx}px,${ry}px)`; raf=requestAnimationFrame(loop); };
-    addEventListener('mousemove',move); raf=requestAnimationFrame(loop);
-    const over=e=>{
-      const labelled=e.target.closest('[data-cursor]');
-      if(ring.current){ ring.current.classList.toggle('cursor-label',!!labelled);
-        ring.current.classList.toggle('cursor-big',!labelled&&!!e.target.closest('a,button'));
-        ring.current.textContent=labelled?labelled.dataset.cursor:''; }
+    if(reducedMotion() || !matchMedia('(pointer:fine)').matches) return;
+    const dot=dotRef.current, ring=ringRef.current, label=labelRef.current;
+    if(!dot||!ring) return;
+    let tx=innerWidth/2, ty=innerHeight/2, rx=tx, ry=ty, raf=0, shown=false;
+    const loop=()=>{
+      rx+=(tx-rx)*.16; ry+=(ty-ry)*.16;
+      ring.style.transform=`translate(${rx}px,${ry}px)`;
+      if(Math.abs(tx-rx)>.1||Math.abs(ty-ry)>.1) raf=requestAnimationFrame(loop);
+      else raf=0;
     };
-    addEventListener('mouseover',over);
-    return ()=>{ removeEventListener('mousemove',move); removeEventListener('mouseover',over); cancelAnimationFrame(raf); };
+    const kick=()=>{ if(!raf) raf=requestAnimationFrame(loop); };
+    const move=e=>{
+      tx=e.clientX; ty=e.clientY;
+      dot.style.transform=`translate(${tx}px,${ty}px)`;
+      if(!shown){ shown=true; rx=tx; ry=ty; dot.classList.add('cursor-on'); ring.classList.add('cursor-on'); }
+      kick();
+    };
+    const over=e=>{
+      const labelled=e.target.closest?.('[data-cursor]');
+      const interactive=e.target.closest?.('a,button,input,textarea,select,label,[role="button"]');
+      ring.classList.toggle('cursor-label',!!labelled);
+      ring.classList.toggle('cursor-big',!labelled&&!!interactive);
+      dot.classList.toggle('cursor-dot-hide',!!labelled);
+      if(label) label.textContent=labelled?.dataset.cursor||'';
+    };
+    const down=()=>ring.classList.add('cursor-press');
+    const up=()=>ring.classList.remove('cursor-press');
+    const leave=()=>{ shown=false; dot.classList.remove('cursor-on'); ring.classList.remove('cursor-on'); };
+    addEventListener('pointermove',move,{passive:true});
+    addEventListener('pointerover',over,{passive:true});
+    addEventListener('pointerdown',down,{passive:true});
+    addEventListener('pointerup',up,{passive:true});
+    document.documentElement.addEventListener('pointerleave',leave);
+    return ()=>{ cancelAnimationFrame(raf);
+      removeEventListener('pointermove',move); removeEventListener('pointerover',over);
+      removeEventListener('pointerdown',down); removeEventListener('pointerup',up);
+      document.documentElement.removeEventListener('pointerleave',leave); };
   },[]);
-  return <><div className="cursor-dot" ref={dot}/><div className="cursor-ring" ref={ring}/></>;
+  return <><div className="cursor-dot" ref={dotRef} aria-hidden="true"/>
+    <div className="cursor-ring" ref={ringRef} aria-hidden="true"><span ref={labelRef}/></div></>;
 }
+
 function ScrollProgress(){
   const ref=useRef(null);
   useEffect(()=>{ let raf; const on=()=>{ cancelAnimationFrame(raf); raf=requestAnimationFrame(()=>{ const h=document.documentElement; const p=h.scrollTop/(h.scrollHeight-h.clientHeight||1); if(ref.current) ref.current.style.transform=`scaleX(${p})`; }); };
@@ -213,17 +272,28 @@ function ScrollProgress(){
   return <div className="scroll-progress" ref={ref}/>;
 }
 function Counter({value,suffix=''}){
-  const ref=useRef(null); const target=parseFloat(value)||0; const [n,setN]=useState(0);
-  useEffect(()=>{ const el=ref.current; if(!el) return;
-    const io=new IntersectionObserver(([e])=>{ if(!e.isIntersecting) return; io.disconnect();
-      if(reducedMotion()){ setN(target); return; }
-      const start=performance.now(); const tick=t=>{ const p=Math.min(1,(t-start)/1200); setN(Math.round(target*(1-Math.pow(1-p,3)))); if(p<1) requestAnimationFrame(tick); }; requestAnimationFrame(tick);
-    },{threshold:.4}); io.observe(el); return ()=>io.disconnect(); },[target]);
-  return <span ref={ref}>{n}{suffix}</span>;
+  // Show the real value from first paint — counting up from 0 flashed "0"
+  // and read as broken/empty on reload.
+  const target=parseFloat(value);
+  return <span>{Number.isNaN(target)?value:target}{suffix}</span>;
 }
+const THUMB_PALETTES=[
+  ['#0C7A5F','#0A5C47','#F2A93B'],['#14532D','#0C7A5F','#A7D7C5'],
+  ['#8A5A12','#F2A93B','#0C7A5F'],['#134E4A','#0F766E','#F2A93B'],
+  ['#365314','#65A30D','#F2A93B'],['#7C2D12','#C2703D','#0C7A5F']
+];
 function Thumb({image,title,category}){
-  if(image) return <img className="thumb-img" src={image} alt={title} loading="lazy"/>;
-  return <div className="thumb-fallback"><span className="thumb-cat">{category}</span><Sparkle size={30}/></div>;
+  if(image) return <img className="thumb-img" src={image} alt={title} loading="lazy" decoding="async"/>;
+  const seed=[...(category||'')+(title||'')].reduce((a,c)=>a+c.charCodeAt(0),0);
+  const [a,b,c]=THUMB_PALETTES[seed%THUMB_PALETTES.length];
+  const initials=(title||category||'JK').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase();
+  return <div className="thumb-fallback" role="img" aria-label={title}
+    style={{background:`radial-gradient(120% 140% at 85% 0%, ${c}55 0%, transparent 55%),linear-gradient(135deg, ${a}, ${b})`}}>
+    <span className="thumb-cat">{category}</span>
+    <span className="thumb-initials" aria-hidden="true">{initials}</span>
+    <span className="thumb-badge" aria-hidden="true"><Sparkle size={20}/></span>
+    <span className="thumb-title" aria-hidden="true">{title}</span>
+  </div>;
 }
 function Socials({profile}){
   const items=[[profile.linkedin,LinkedinLogo,'LinkedIn'],[profile.facebook,FacebookLogo,'Facebook'],[profile.whatsapp?`https://wa.me/${profile.whatsapp}`:'',WhatsappLogo,'WhatsApp'],[profile.github,GithubLogo,'GitHub'],[profile.email?`mailto:${profile.email}`:'',EnvelopeSimple,'Email']].filter(([u])=>u);
@@ -244,12 +314,28 @@ function Home({content,navigate,sendMessage}){
   const projects=content.projects.filter(x=>x.status==='published');
   const blogs=content.blogs.filter(x=>x.status==='published').slice(0,3);
   const heroRef=useRef(null);
-  const mouse=e=>{ if(reducedMotion()) return; const r=heroRef.current.getBoundingClientRect();
-    heroRef.current.style.setProperty('--mx',((e.clientX-r.left)/r.width-.5).toFixed(3));
-    heroRef.current.style.setProperty('--my',((e.clientY-r.top)/r.height-.5).toFixed(3)); };
+  useEffect(()=>{
+    const el=heroRef.current;
+    if(!el || reducedMotion() || !matchMedia('(pointer:fine)').matches) return;
+    let raf=0, mx=0, my=0;
+    const apply=()=>{ raf=0;
+      el.style.setProperty('--mx',mx.toFixed(3));
+      el.style.setProperty('--my',my.toFixed(3));
+      el.style.setProperty('--spot-x',((mx+.5)*100).toFixed(1)+'%');
+      el.style.setProperty('--spot-y',((my+.5)*100).toFixed(1)+'%');
+    };
+    const move=e=>{ const r=el.getBoundingClientRect();
+      mx=(e.clientX-r.left)/r.width-.5; my=(e.clientY-r.top)/r.height-.5;
+      if(!raf) raf=requestAnimationFrame(apply); };
+    const leave=()=>{ mx=0; my=0; if(!raf) raf=requestAnimationFrame(apply); };
+    el.addEventListener('pointermove',move,{passive:true});
+    el.addEventListener('pointerleave',leave);
+    return ()=>{ cancelAnimationFrame(raf);
+      el.removeEventListener('pointermove',move); el.removeEventListener('pointerleave',leave); };
+  },[]);
   const ring=hero.ringText.repeat(Math.max(1,Math.round(48/Math.max(8,hero.ringText.length))));
   return <>
-    <section className="hero" ref={heroRef} onMouseMove={mouse}>
+    <section className="hero" ref={heroRef}>
       <div className="aurora aurora-a"/><div className="aurora aurora-b"/><div className="aurora aurora-c"/>
       <div className="dot-grid"/><div className="grain"/>
       <div className="container hero-inner">
@@ -269,14 +355,14 @@ function Home({content,navigate,sendMessage}){
         </div>
         <div className="hero-photo-wrap">
           <div className="photo-blob"/>
-          <div className="hero-photo-card"><img src={p.photo} alt={p.name}/></div>
+          <div className="hero-photo-card"><img src={p.photo} alt={p.name} fetchPriority="high" decoding="async"/></div>
           <div className="photo-outline" aria-hidden="true"/>
           {hero.chips.map((chip,i)=><div key={chip.id} className={`photo-chip chip-${i%2?'b':'a'}`}>
             {i%2?<Sparkle size={15}/>:<MapPin size={15}/>}<span><small>{chip.name}</small>{chip.value}</span></div>)}
           <div className="ring-badge" aria-hidden="true">
-            <svg viewBox="0 0 100 100"><defs><path id="ringcirc" d="M50,50 m-38,0 a38,38 0 1,1 76,0 a38,38 0 1,1 -76,0"/></defs>
+            <svg className="ring-text" viewBox="0 0 100 100"><defs><path id="ringcirc" d="M50,50 m-38,0 a38,38 0 1,1 76,0 a38,38 0 1,1 -76,0"/></defs>
             <text><textPath href="#ringcirc">{ring}</textPath></text></svg>
-            <ArrowDown size={18}/>
+            <span className="ring-center"><ArrowUpRight size={20}/></span>
           </div>
           <span className="sparkle sparkle-1" aria-hidden="true">✦</span>
           <span className="sparkle sparkle-2" aria-hidden="true">✦</span>
@@ -296,19 +382,19 @@ function Home({content,navigate,sendMessage}){
 
     <section className="section container">
       <div className="about-preview">
-        <div className="reveal"><p className="eyebrow"><span/> {sec.aboutEyebrow}</p><h2>{p.aboutTitle}</h2><p className="section-text">{p.aboutText}</p>
+        <div className="reveal reveal-left"><p className="eyebrow"><span/> {sec.aboutEyebrow}</p><h2>{p.aboutTitle}</h2><p className="section-text">{p.aboutText}</p>
           <Link to="/about" navigate={navigate} className="text-link">{sec.aboutLink} <ArrowRight size={16}/></Link></div>
         <div className="highlight-stack">{content.highlights.map((h,i)=>
-          <div key={h.id} className={`highlight-card reveal delay-${i%3}`}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
+          <div key={h.id} className={`highlight-card reveal reveal-scale delay-${i%3}`}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
       </div>
     </section>
 
     <Tagline text={sec.tagline}/>
 
     <section className="section projects-section">
-      <div className="container"><SectionHead eyebrow={sec.projectsEyebrow} title={sec.projectsHeading} text={sec.projectsText}/></div>
+      <div className="container"><div className="section-row"><SectionHead eyebrow={sec.projectsEyebrow} title={sec.projectsHeading} text={sec.projectsText}/><Link to="/projects" navigate={navigate} className="btn ghost">{sec.projectsLink} <ArrowRight size={16}/></Link></div></div>
       {projects.length
-        ? <ProjectMarquee projects={projects} navigate={navigate}/>
+        ? <ProjectMarquee projects={projects} navigate={navigate} shareLabels={content.site.pages}/>
         : <div className="container"><div className="empty-box">{sec.projectsEmpty}</div></div>}
     </section>
 
@@ -327,58 +413,45 @@ function Home({content,navigate,sendMessage}){
     <section className="section container">
       <div className="section-row"><SectionHead eyebrow={sec.blogEyebrow} title={sec.blogHeading} text={sec.blogText}/>
       <Link to="/blog" navigate={navigate} className="btn ghost">{sec.blogLink} <ArrowRight size={16}/></Link></div>
-      <div className="blog-grid">{blogs.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore}/>)}</div>
+      <div className="blog-grid">{blogs.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore} shareLabels={content.site.pages}/>)}</div>
       {!blogs.length && <div className="empty-box">{sec.blogEmpty}</div>}
     </section>
 
-    <section className="container"><div className="cta-panel reveal"><h2>{sec.ctaHeading}</h2><p>{sec.ctaText}</p>
+    <section className="container"><div className="cta-panel reveal reveal-scale"><h2>{sec.ctaHeading}</h2><p>{sec.ctaText}</p>
       <Link to="/contact" navigate={navigate} className="btn light">{sec.ctaButton} <ArrowRight size={17}/></Link></div></section>
 
     <section className="section container"><ContactBlock content={content} sendMessage={sendMessage} compact/></section>
   </>;
 }
 
-function ProjectMarquee({projects,navigate}){
-  const ref=useRef(null); const drag=useRef(null); const paused=useRef(false);
-  useEffect(()=>{
-    if(reducedMotion()) return; let raf,last=performance.now();
-    const step=t=>{ const el=ref.current;
-      if(el&&!paused.current&&!drag.current){
-        el.scrollLeft+=Math.min(40,t-last)*0.035;
-        if(el.scrollLeft>=el.scrollWidth/2) el.scrollLeft-=el.scrollWidth/2;
-      }
-      last=t; raf=requestAnimationFrame(step); };
-    raf=requestAnimationFrame(step); return ()=>cancelAnimationFrame(raf);
-  },[]);
+function ProjectMarquee({projects,navigate,shareLabels}){
+  // CSS transform animation (compositor-friendly), pauses on hover/touch
+  // and when off-screen via content-visibility in CSS. No rAF scrollLeft.
   const doubled=[...projects,...projects];
-  return <div className="project-marquee" ref={ref}
-    onMouseEnter={()=>paused.current=true} onMouseLeave={()=>{paused.current=false;drag.current=null;}}
-    onPointerDown={e=>{drag.current={x:e.clientX,left:ref.current.scrollLeft,moved:false};}}
-    onPointerMove={e=>{ if(!drag.current) return; const dx=e.clientX-drag.current.x;
-      if(Math.abs(dx)>6) drag.current.moved=true; ref.current.scrollLeft=drag.current.left-dx; }}
-    onPointerUp={()=>setTimeout(()=>drag.current=null,0)}
-    onClickCapture={e=>{ if(drag.current?.moved){ e.preventDefault(); e.stopPropagation(); } }}>
+  return <div className="project-marquee">
     <div className="project-track">
-      {doubled.map((pr,i)=><ProjectCard key={pr.id+'-'+i} project={pr} navigate={navigate}/>)}
+      {doubled.map((pr,i)=><ProjectCard key={pr.id+'-'+i} project={pr} navigate={navigate} shareLabels={shareLabels}/>)}
     </div>
   </div>;
 }
-function ProjectCard({project,navigate}){
+function ProjectCard({project,navigate,shareLabels}){
   return <article className="project-card">
     <Link to={`/projects/${project.id}`} navigate={navigate} className="card-link" data-cursor="View" draggable={false}>
       <div className="card-media"><Thumb image={project.image} title={project.title} category={project.category}/><span className="card-arrow"><ArrowUpRight size={18}/></span></div>
-      <div className="card-body"><p className="card-meta">{project.category} · {fmtDate(project.date)}</p><h3>{project.title}</h3><p>{project.description}</p>
+      <div className="card-body"><p className="card-meta">{project.category} · {fmtDate(project.date)}</p><h3>{project.title}</h3><p className="clamp-3">{project.description}</p>
       <div className="tags">{(project.tags||[]).map(t=><span key={t}>{t}</span>)}</div></div>
-    </Link></article>;
+    </Link>
+    <ShareBar compact url={`https://jaber-khan-portfolio.vercel.app/projects/${project.id}`} title={project.title} text={project.description} labels={shareLabels}/></article>;
 }
-function BlogCard({blog,navigate,index=0,readMore='Read more'}){
-  return <article className={`blog-card reveal delay-${index%3}`}>
+function BlogCard({blog,navigate,index=0,readMore='Read more',shareLabels}){
+  return <article className={`blog-card reveal reveal-scale delay-${index%3}`}>
     <Link to={`/blog/${blog.slug}`} navigate={navigate} className="card-link" data-cursor="Read">
       <div className="card-media"><Thumb image={blog.image} title={blog.title} category={blog.category}/>
         <span className="date-pill">{fmtDate(blog.date)} · {blog.readTime}</span></div>
-      <div className="card-body"><p className="card-meta">{blog.category}</p><h3>{blog.title}</h3><p>{blog.excerpt}</p>
-      <span className="text-link">{readMore} <ArrowRight size={15}/></span></div>
-    </Link></article>;
+      <div className="card-body"><p className="card-meta">{blog.category}</p><h3>{blog.title}</h3><p className="clamp-3">{blog.excerpt}</p>
+      <span className="card-foot"><span className="text-link">{readMore} <ArrowRight size={15}/></span></span></div>
+    </Link>
+    <ShareBar compact url={`https://jaber-khan-portfolio.vercel.app/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={shareLabels}/></article>;
 }
 function SkillCards({skills}){
   const [open,setOpen]=useState(null);
@@ -388,6 +461,7 @@ function SkillCards({skills}){
       <button className="skill-row-head" onClick={()=>setOpen(isOpen?null:s.id)} aria-expanded={isOpen}>
         <span className="row-num">{String(i+1).padStart(2,'0')}</span>
         <span className="row-title">{s.name}</span>
+        <span className="row-bar" aria-hidden="true"><span style={{width:Math.min(100,Math.max(0,s.level||0))+'%'}}/></span>
         <span className="chip">{s.category}</span>
         <span className="row-pct">{s.level}%</span>
         <span className="row-arrow"><ArrowUpRight size={17}/></span>
@@ -418,11 +492,10 @@ function ExperienceCards({items}){
   })}</div>;
 }
 function Tagline({text}){
-  const ref=useRef(null); const words=text.split(' '); const [active,setActive]=useState(0);
-  useEffect(()=>{ let raf; const on=()=>{ cancelAnimationFrame(raf); raf=requestAnimationFrame(()=>{ const el=ref.current; if(!el) return;
-    const r=el.getBoundingClientRect(); const p=Math.min(1,Math.max(0,(innerHeight*.85-r.top)/(innerHeight*.65))); setActive(Math.floor(p*words.length)); }); };
-    addEventListener('scroll',on,{passive:true}); on(); return ()=>removeEventListener('scroll',on); },[words.length]);
-  return <section className="tagline container"><p ref={ref}>{words.map((w,i)=><span key={i} className={i<active?'lit':''}>{w} </span>)}</p></section>;
+  const words=text.split(' ');
+  return <section className="tagline container"><p className="reveal">
+    {words.map((w,i)=><span key={i} style={{transitionDelay:(i*45)+'ms'}}>{w} </span>)}
+  </p></section>;
 }
 function PageHero({eyebrow,title,text}){ return <section className="page-hero container"><p className="eyebrow reveal"><span/> {eyebrow}</p><h1 className="page-title reveal">{title}</h1>{text&&<p className="page-sub reveal">{text}</p>}</section>; }
 
@@ -431,7 +504,8 @@ function About({content,navigate}){
   return <div className="page">
     <PageHero eyebrow={pg.aboutEyebrow} title={p.aboutTitle} text={p.intro}/>
     <section className="container about-layout">
-      <div className="about-photo reveal"><img src={p.photo} alt={p.name}/><div className="about-photo-card"><strong>{p.name}</strong><span>{p.role}</span><span><MapPin size={15}/> {p.location}</span><Socials profile={p}/></div></div>
+      <div className="about-photo reveal reveal-left"><img src={p.photo} alt={p.name} loading="lazy" decoding="async"/><div className="about-photo-card"><strong>{p.name}</strong><span>{p.role}</span><span><MapPin size={15}/> {p.location}</span><Socials profile={p}/></div>
+        <div className="about-avail"><span className="pulse-dot"/><div><strong>{p.availability}</strong><span>{p.email}</span></div></div></div>
       <div className="about-main">
         <div className="reveal"><h2>{pg.introHeading}</h2><p className="lead">{p.aboutText}</p></div>
         <div className="reveal"><h2>{pg.objectiveHeading}</h2><p>{p.objective}</p></div>
@@ -447,7 +521,7 @@ function About({content,navigate}){
     </div></section>
     {content.achievements.length>0 && <section className="section container"><SectionHead eyebrow={pg.achievementsEyebrow} title={pg.achievementsHeading}/>
       <div className="highlight-grid">{content.achievements.map(a=><div className="highlight-card reveal" key={a.id}><Trophy size={24}/><h3>{a.title}</h3><p className="card-meta">{a.date}</p><p>{a.description}</p></div>)}</div></section>}
-    <section className="container"><div className="cta-panel reveal"><h2>{sec.ctaHeading}</h2><p>{sec.ctaText}</p><Link to="/contact" navigate={navigate} className="btn light">{sec.ctaButton} <ArrowRight size={17}/></Link></div></section>
+    <section className="container"><div className="cta-panel reveal reveal-scale"><h2>{sec.ctaHeading}</h2><p>{sec.ctaText}</p><Link to="/contact" navigate={navigate} className="btn light">{sec.ctaButton} <ArrowRight size={17}/></Link></div></section>
   </div>;
 }
 function Skill({skill}){
@@ -460,6 +534,63 @@ function Timeline({title,icon:Icon,items,empty}){
   return <div className="reveal"><h2 className="timeline-title"><Icon size={25}/> {title}</h2>
     {!items.length && <div className="empty-box">{empty}</div>}
     <div className="timeline">{items.map((x,i)=><article key={i}><span className="timeline-dot"/><p className="card-meta">{x.period}</p><h3>{x.title||x.sub}</h3>{x.title&&<p className="timeline-sub">{x.sub}</p>}<p>{x.text}</p></article>)}</div></div>;
+}
+
+
+const SITE_URL='https://jaber-khan-portfolio.vercel.app';
+function ShareBar({url,title,text='',labels={},compact=false}){
+  const [copied,setCopied]=useState(false);
+  const u=encodeURIComponent(url), ti=encodeURIComponent(title), tx=encodeURIComponent(text?title+' — '+text:title);
+  const links=[
+    ['Facebook',FacebookLogo,`https://www.facebook.com/sharer/sharer.php?u=${u}`],
+    ['X',XLogo,`https://twitter.com/intent/tweet?url=${u}&text=${ti}`],
+    ['WhatsApp',WhatsappLogo,`https://wa.me/?text=${tx}%20${u}`],
+    ['LinkedIn',LinkedinLogo,`https://www.linkedin.com/sharing/share-offsite/?url=${u}`],
+    ['Telegram',TelegramIcon,`https://t.me/share/url?url=${u}&text=${ti}`]
+  ];
+  const copy=async e=>{ e.preventDefault(); e.stopPropagation();
+    try{ await navigator.clipboard.writeText(url); }catch{
+      const ta=document.createElement('textarea'); ta.value=url; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+    setCopied(true); setTimeout(()=>setCopied(false),2000); };
+  const native=async e=>{ e.preventDefault(); e.stopPropagation();
+    try{ await navigator.share({title,text,url}); }catch{} };
+  if(compact) return <div className="share-compact">
+    <button type="button" className="share-btn" onClick={typeof navigator!=='undefined'&&navigator.share?native:copy}
+      aria-label={(labels.shareLabel||'Share')+': '+title} title={labels.shareLabel||'Share'}>
+      {copied?<CheckIcon size={16}/>:<ShareIcon size={16}/>}<span>{copied?(labels.shareCopied||'Copied!'):(labels.shareLabel||'Share')}</span></button>
+  </div>;
+  return <div className="share-bar reveal">
+    <span className="share-title"><ShareIcon size={16}/> {labels.shareLabel||'Share'}</span>
+    <div className="share-links">
+      {links.map(([name,Icon,href])=><a key={name} className="share-chip" href={href} target="_blank" rel="noreferrer"
+        aria-label={'Share on '+name} title={name}><Icon size={16}/><span>{name}</span></a>)}
+      <button type="button" className="share-chip" onClick={copy} title={labels.shareCopy||'Copy link'}>
+        {copied?<CheckIcon size={16}/>:<LinkIcon size={16}/>}<span>{copied?(labels.shareCopied||'Copied!'):(labels.shareCopy||'Copy link')}</span></button>
+      {typeof navigator!=='undefined'&&navigator.share &&
+        <button type="button" className="share-chip" onClick={native}><ShareIcon size={16}/><span>{labels.shareNative||'Share…'}</span></button>}
+    </div>
+  </div>;
+}
+
+function ProjectList({content,navigate}){
+  const pg=content.site.pages;
+  const [q,setQ]=useState(''); const [cat,setCat]=useState('All');
+  const projects=content.projects.filter(x=>x.status==='published');
+  const cats=['All',...new Set(projects.map(x=>x.category).filter(Boolean))];
+  const filtered=projects.filter(x=>(cat==='All'||x.category===cat)&&(x.title+x.description+x.category+(x.tags||[]).join(' ')).toLowerCase().includes(q.toLowerCase()));
+  return <div className="page"><PageHero eyebrow={pg.projectsEyebrow} title={pg.projectsTitle} text={pg.projectsSub}/>
+    <section className="container">
+      <div className="filter-bar reveal">
+        <div className="search-wrap"><input className="search-input" placeholder={pg.projectsSearchPlaceholder} value={q} onChange={e=>setQ(e.target.value)}/>
+        {q && <button className="search-clear" onClick={()=>setQ('')} aria-label="Clear search"><X size={16}/></button>}</div>
+        <div className="filter-chips">{cats.map(c=><button key={c} className={cat===c?'active':''} onClick={()=>setCat(c)}>
+          {cat===c && <motion.span layoutId="project-filter-pill" className="filter-pill-bg" transition={{type:'spring',stiffness:420,damping:34}}/>}
+          <span className="filter-label">{c}</span></button>)}</div>
+      </div>
+      <p className="result-count">{filtered.length} {pg.projectsLabel}</p>
+      <div className="project-grid">{filtered.map((pr,i)=><div key={pr.id} className={`reveal reveal-scale delay-${i%3}`}><ProjectCard project={pr} navigate={navigate} shareLabels={pg}/></div>)}</div>
+      {!filtered.length && <div className="empty-box">{pg.projectsNoResults}</div>}
+    </section></div>;
 }
 
 function BlogList({content,navigate}){
@@ -475,10 +606,10 @@ function BlogList({content,navigate}){
         {q && <button className="search-clear" onClick={()=>setQ('')} aria-label="Clear search"><X size={16}/></button>}</div>
         <div className="filter-chips">{cats.map(c=><button key={c} className={cat===c?'active':''} onClick={()=>setCat(c)}>
           {cat===c && <motion.span layoutId="filter-pill" className="filter-pill-bg" transition={{type:'spring',stiffness:420,damping:34}}/>}
-          <span>{c}</span></button>)}</div>
+          <span className="filter-label">{c}</span></button>)}</div>
       </div>
       <p className="result-count">{filtered.length} {pg.articlesLabel}</p>
-      <div className="blog-grid">{filtered.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore}/>)}</div>
+      <div className="blog-grid">{filtered.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore} shareLabels={content.site.pages}/>)}</div>
       {!filtered.length && <div className="empty-box">{pg.blogNoResults}</div>}
     </section></div>;
 }
@@ -495,8 +626,9 @@ function BlogDetail({content,navigate,slug}){
     <div className="article-body reveal">{blog.body.split(/\n\s*\n/).map((para,i)=>para.startsWith('## ')
       ? <h2 key={i}>{para.replace(/^##\s+/,'')}</h2> : <p key={i}>{para}</p>)}</div>
     <div className="tags big">{(blog.tags||[]).map(t=><span key={t}>#{t}</span>)}</div>
+    <ShareBar url={`https://jaber-khan-portfolio.vercel.app/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={pg}/>
   </article>
-  {related.length>0 && <section className="section container"><SectionHead eyebrow={pg.keepReadingEyebrow} title={pg.keepReadingHeading}/><div className="blog-grid">{related.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore}/>)}</div></section>}
+  {related.length>0 && <section className="section container"><SectionHead eyebrow={pg.keepReadingEyebrow} title={pg.keepReadingHeading}/><div className="blog-grid">{related.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore} shareLabels={content.site.pages}/>)}</div></section>}
   </div>;
 }
 function ProjectDetail({content,navigate,id}){
@@ -504,12 +636,13 @@ function ProjectDetail({content,navigate,id}){
   const pr=content.projects.find(x=>x.id===id&&x.status==='published');
   if(!pr) return <section className="page narrow center"><h1 className="page-title">{pg.projectNotFound}</h1><button className="btn primary" onClick={()=>navigate('/')}>{pg.notFoundButton}</button></section>;
   return <div className="page"><section className="container narrow">
-    <button className="text-link back-link" onClick={()=>navigate('/')}>← {pg.backToProjects}</button>
+    <button className="text-link back-link" onClick={()=>navigate('/projects')}>← {pg.backToProjects}</button>
     <p className="eyebrow reveal"><span/> {pr.category}</p><h1 className="article-title reveal">{pr.title}</h1>
     <p className="page-sub reveal">{pr.description}</p>
     <div className="article-media reveal"><Thumb image={pr.image} title={pr.title} category={pr.category}/></div>
     <div className="article-body reveal">{(pr.details||pr.description).split(/\n\s*\n/).map((x,i)=><p key={i}>{x}</p>)}</div>
     <div className="tags big">{(pr.tags||[]).map(t=><span key={t}>{t}</span>)}</div>
+    <ShareBar url={`https://jaber-khan-portfolio.vercel.app/projects/${pr.id}`} title={pr.title} text={pr.description} labels={pg}/>
     {pr.link && (pr.link.startsWith('/') ? <button className="btn primary" onClick={()=>navigate(pr.link)}>{pg.openProject} <ArrowRight size={17}/></button>
       : <a className="btn primary" href={pr.link} target="_blank" rel="noreferrer">{pg.visitProject} <ArrowUpRight size={17}/></a>)}
   </section></div>;
@@ -520,12 +653,14 @@ function CV({content,navigate}){
   return <div className="page"><PageHero eyebrow={pg.cvEyebrow} title={pg.cvTitle} text={pg.cvSub}/>
     <section className="container">
       <div className="cv-actions reveal">
-        {p.cvUrl && <a className="btn primary" href={p.cvUrl} download={p.cvName||'CV.pdf'} target="_blank" rel="noreferrer"><DownloadSimple size={17}/> {pg.downloadCv}</a>}
+        {p.cvUrl
+          ? <a className="btn primary" href={p.cvUrl} download={p.cvName||'CV.pdf'} target="_blank" rel="noreferrer"><DownloadSimple size={17}/> {pg.downloadCv}</a>
+          : <button className="btn primary" onClick={()=>window.print()}><DownloadSimple size={17}/> {pg.downloadCv}</button>}
         <button className="btn ghost" onClick={()=>window.print()}><Printer size={17}/> {pg.printCv}</button>
         <Link to="/contact" navigate={navigate} className="btn ghost">{sec.ctaButton} <ArrowRight size={16}/></Link>
       </div>
       <div className="cv-sheet reveal">
-        <header className="cv-head"><img src={p.photo} alt={p.name}/><div><h2>{p.name}</h2><p className="cv-role">{p.role}</p>
+        <header className="cv-head"><img src={p.photo} alt={p.name} loading="lazy" decoding="async"/><div><h2>{p.name}</h2><p className="cv-role">{p.role}</p>
           <p className="cv-contact">{p.email} · {p.phone} · {p.location}</p>
           <p className="cv-contact">{p.linkedin}</p></div></header>
         <CvBlock title={pg.summaryHeading}><p>{p.aboutText}</p><p><strong>{pg.objectiveLabel}</strong> {p.objective}</p></CvBlock>
@@ -598,7 +733,7 @@ function Login({profile,firebaseMode,onLogin,navigate}){
 function Footer({content,navigate}){
   const p=content.profile, pg=content.site.pages, h=content.site.header;
   return <footer className="footer"><div className="container">
-    <div className="footer-cta reveal"><h2>{pg.footerCtaHeading}</h2>
+    <div className="footer-cta reveal reveal-left"><h2>{pg.footerCtaHeading}</h2>
       <Link to="/contact" navigate={navigate} className="btn light">{pg.footerCtaButton} <ArrowUpRight size={17}/></Link></div>
     <div className="footer-top">
       <div><Link to="/" navigate={navigate} className="brand light"><span className="brand-mark">{h.monogram}</span><span>{p.shortName}</span></Link>

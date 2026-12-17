@@ -91,6 +91,7 @@ export default function Admin({ content, setContent, messages, setMessages, save
           </div>
           <div className="form-grid">
             <Field label="Menu: About" value={content.site.header.navAbout} onChange={v=>setSite('header',{navAbout:v})}/>
+            <Field label="Menu: Projects" value={content.site.header.navProjects} onChange={v=>setSite('header',{navProjects:v})}/>
             <Field label="Menu: Blog" value={content.site.header.navBlog} onChange={v=>setSite('header',{navBlog:v})}/>
             <Field label="Menu: CV" value={content.site.header.navCv} onChange={v=>setSite('header',{navCv:v})}/>
             <Field label="Menu: Contact" value={content.site.header.navContact} onChange={v=>setSite('header',{navContact:v})}/>
@@ -150,7 +151,7 @@ export default function Admin({ content, setContent, messages, setMessages, save
       {tab==='sections' && <>
         <TextGroup title="Homepage sections" values={content.site.sections} onChange={patch=>setSite('sections',patch)} fields={[
           ['aboutEyebrow','About eyebrow'],['aboutLink','About link'],['tagline','Tagline (word reveal)','area'],
-          ['projectsEyebrow','Projects eyebrow'],['projectsHeading','Projects heading'],['projectsText','Projects text','area'],['projectsEmpty','Projects empty text'],
+          ['projectsEyebrow','Projects eyebrow'],['projectsHeading','Projects heading'],['projectsText','Projects text','area'],['projectsEmpty','Projects empty text'],['projectsLink','All projects link'],
           ['skillsEyebrow','Skills eyebrow'],['skillsHeading','Skills heading'],['skillsText','Skills text','area'],
           ['experienceEyebrow','Experience eyebrow'],['experienceHeading','Experience heading'],['experienceText','Experience text','area'],['experienceEmpty','Experience empty text'],
           ['blogEyebrow','Blog eyebrow'],['blogHeading','Blog heading'],['blogText','Blog text','area'],['blogLink','Blog link'],['blogEmpty','Blog empty text'],
@@ -160,6 +161,8 @@ export default function Admin({ content, setContent, messages, setMessages, save
           ['aboutEyebrow','About page eyebrow'],['introHeading','Introduction heading'],['objectiveHeading','Objective heading'],['interestsHeading','Interests heading'],
           ['educationHeading','Education heading'],['educationEmpty','Education empty text'],['achievementsEyebrow','Achievements eyebrow'],['achievementsHeading','Achievements heading'],
           ['blogEyebrow','Blog page eyebrow'],['blogTitle','Blog page title'],['blogSub','Blog page subtitle','area'],['searchPlaceholder','Search placeholder'],['articlesLabel','Articles count label'],['blogNoResults','No results text'],
+          ['projectsEyebrow','Projects page eyebrow'],['projectsTitle','Projects page title'],['projectsSub','Projects page subtitle','area'],['projectsSearchPlaceholder','Projects search placeholder'],['projectsLabel','Projects count label'],['projectsNoResults','Projects no results text'],
+          ['shareLabel','Share label'],['shareCopy','Copy link label'],['shareCopied','Copied label'],['shareNative','Native share label'],
           ['backToBlog','Back to blog label'],['byLabel','By label'],['keepReadingEyebrow','Keep reading eyebrow'],['keepReadingHeading','Keep reading heading'],['articleNotFound','Article not found'],
           ['backToProjects','Back to projects label'],['projectNotFound','Project not found'],['openProject','Open project label'],['visitProject','Visit project label'],
           ['cvEyebrow','CV eyebrow'],['cvTitle','CV title'],['cvSub','CV subtitle','area'],['downloadCv','Download CV label'],['printCv','Print CV label'],

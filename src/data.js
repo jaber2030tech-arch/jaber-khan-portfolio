@@ -2,6 +2,7 @@ export const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toS
 export const slugify = (s='') => s.toLowerCase().trim().replace(/[^a-z0-9\u0980-\u09FF]+/g,'-').replace(/^-+|-+$/g,'') || uid();
 
 export const defaultContent = {
+  seededDemo: true,
   profile: {
     name: 'Md. Jaber Khan',
     shortName: 'Jaber Khan',
@@ -32,6 +33,7 @@ export const defaultContent = {
     header: {
       monogram: 'JK',
       navAbout: 'About Me',
+      navProjects: 'Projects',
       navBlog: 'Blog Posts',
       navCv: 'CV / Resume',
       navContact: 'Contact Me',
@@ -79,6 +81,7 @@ export const defaultContent = {
       projectsHeading: 'Projects & initiatives',
       projectsText: 'A growing collection of work, ideas and digital experiences. Drag to explore, open any project to see the full story.',
       projectsEmpty: 'Projects will appear here soon.',
+      projectsLink: 'All projects',
       skillsEyebrow: 'Skills & Expertise',
       skillsHeading: 'What I bring to the table',
       skillsText: 'Tap any skill to see the details. These levels grow with every project.',
@@ -111,6 +114,16 @@ export const defaultContent = {
       searchPlaceholder: 'Search articles…',
       articlesLabel: 'articles',
       blogNoResults: 'No articles match your search yet.',
+      projectsEyebrow: 'Projects',
+      projectsTitle: 'Work, ideas & digital experiences.',
+      projectsSub: 'A growing collection of projects and initiatives — open any project to see the full story.',
+      projectsSearchPlaceholder: 'Search projects…',
+      projectsLabel: 'projects',
+      projectsNoResults: 'No projects match your search yet.',
+      shareLabel: 'Share',
+      shareCopy: 'Copy link',
+      shareCopied: 'Copied!',
+      shareNative: 'Share…',
       backToBlog: 'All blog posts',
       byLabel: 'By',
       keepReadingEyebrow: 'Keep Reading',
@@ -192,39 +205,73 @@ export const defaultContent = {
     { id:'s5', name:'Problem Solving', level:84, category:'Core' },
     { id:'s6', name:'Continuous Learning', level:92, category:'Growth' }
   ],
-  education: [],
-  experience: [],
-  achievements: []
+  education: [
+    { id:'edu1', institution:'Your Institution (demo — edit in Admin)', degree:'Your Degree / Qualification', period:'2020 — 2024', description:'Demo entry so the About and CV pages are not blank. Edit or delete this in Admin → CV / Resume.' },
+    { id:'edu2', institution:'Training Institute (demo)', degree:'Professional Course / Certificate', period:'2024', description:'Replace this demo training entry with your real course, certificate or workshop.' }
+  ],
+  experience: [
+    { id:'exp1', organization:'Your Organization (demo — edit in Admin)', role:'Your Role / Position', period:'2023 — Present', description:'Demo entry so the Experience section is not blank. Describe your responsibilities and achievements here, or delete it in Admin → CV / Resume.' },
+    { id:'exp2', organization:'Previous Organization (demo)', role:'Previous Role', period:'2021 — 2023', description:'Replace this demo entry with a real previous role, internship or freelance work.' }
+  ],
+  achievements: [
+    { id:'ach1', title:'Achievement Title (demo — edit in Admin)', date:'2025', description:'Demo achievement entry. Replace it with a real award, milestone or recognition, or delete it in Admin.' },
+    { id:'ach2', title:'Portfolio Launched', date:'2026', description:'Launched this personal portfolio website with projects, blog, CV and an admin dashboard.' }
+  ]
 };
 
 const arr = (v, fallback) => Array.isArray(v) ? v : fallback;
+// First-run safety: a saved/Firestore document that was never seeded
+// (no seededDemo flag) may contain empty arrays / blank strings that would
+// blank the whole site. Until the admin saves once (which writes
+// seededDemo:true), empty values fall back to the demo defaults. After
+// seeding, intentional deletions/blanks by the admin are respected.
+const arrSeed = (v, fallback, seeded) =>
+  Array.isArray(v) && (seeded || v.length > 0) ? v : fallback;
+function fillBlanks(target, defaults, seeded) {
+  if (seeded) return target;
+  for (const k of Object.keys(defaults)) {
+    const d = defaults[k], v = target[k];
+    if (typeof d === 'string' && d && (typeof v !== 'string' || !v.trim())) target[k] = d;
+    else if (d && typeof d === 'object' && !Array.isArray(d) && v && typeof v === 'object') fillBlanks(v, d, seeded);
+  }
+  return target;
+}
 
 export function mergeContent(saved) {
   if (!saved || typeof saved !== 'object') return structuredClone(defaultContent);
   const base = structuredClone(defaultContent);
+  const seeded = saved.seededDemo === true;
   const s = saved.site || {};
-  return {
+  const merged = {
     ...base, ...saved,
+    seededDemo: true,
     profile: { ...base.profile, ...(saved.profile || {}) },
     theme: { ...base.theme, ...(saved.theme || {}) },
     site: {
       header: { ...base.site.header, ...(s.header || {}) },
       hero: {
         ...base.site.hero, ...(s.hero || {}),
-        focusWords: arr(s.hero?.focusWords, base.site.hero.focusWords),
-        chips: arr(s.hero?.chips, base.site.hero.chips),
-        stats: arr(s.hero?.stats, base.site.hero.stats)
+        focusWords: arrSeed(s.hero?.focusWords, base.site.hero.focusWords, seeded),
+        chips: arrSeed(s.hero?.chips, base.site.hero.chips, seeded),
+        stats: arrSeed(s.hero?.stats, base.site.hero.stats, seeded)
       },
-      marquee: arr(s.marquee, base.site.marquee),
+      marquee: arrSeed(s.marquee, base.site.marquee, seeded),
       sections: { ...base.site.sections, ...(s.sections || {}) },
       pages: { ...base.site.pages, ...(s.pages || {}) }
     },
-    highlights: arr(saved.highlights, base.highlights),
-    projects: arr(saved.projects, base.projects),
-    blogs: arr(saved.blogs, base.blogs),
-    skills: arr(saved.skills, base.skills),
-    education: arr(saved.education, []),
-    experience: arr(saved.experience, []),
-    achievements: arr(saved.achievements, [])
+    highlights: arrSeed(saved.highlights, base.highlights, seeded),
+    projects: arrSeed(saved.projects, base.projects, seeded),
+    blogs: arrSeed(saved.blogs, base.blogs, seeded),
+    skills: arrSeed(saved.skills, base.skills, seeded),
+    education: arrSeed(saved.education, base.education, seeded),
+    experience: arrSeed(saved.experience, base.experience, seeded),
+    achievements: arrSeed(saved.achievements, base.achievements, seeded)
   };
+  if (!seeded) {
+    fillBlanks(merged.profile, base.profile, seeded);
+    fillBlanks(merged.site, base.site, seeded);
+    if (!Array.isArray(merged.profile.interests) || !merged.profile.interests.length)
+      merged.profile.interests = base.profile.interests;
+  }
+  return merged;
 }

@@ -267,7 +267,7 @@ function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
 // a spring retract + gentle sway. Knob is a real button for keyboard/AT.
 function PullCord({mode,toggleMode,hidden}){
   const wrapRef=useRef(null), knobRef=useRef(null);
-  const drag=useRef(null); const suppressClick=useRef(false);
+  const drag=useRef(null); const suppressClick=useRef(0);
   const [hint,setHint]=useState(true);
   useEffect(()=>{ const t=setTimeout(()=>setHint(false),5200); return ()=>clearTimeout(t); },[]);
   const setPull=(dy,dx=0)=>{
@@ -281,27 +281,42 @@ function PullCord({mode,toggleMode,hidden}){
     setHint(false);
   };
   const down=e=>{
-    drag.current={y:e.clientY,x:e.clientX,dy:0,fired:false};
+    drag.current={y:e.clientY,x:e.clientX,dy:0,dx:0,fired:false};
     wrapRef.current?.classList.add('cord-dragging');
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
   const move=e=>{
     const d=drag.current; if(!d) return;
     d.dy=Math.max(0,Math.min(96,e.clientY-d.y));
-    setPull(d.dy,e.clientX-d.x);
-    if(d.dy>56 && !d.fired){ d.fired=true; suppressClick.current=true; fire(); }
+    d.dx=e.clientX-d.x;
+    setPull(d.dy,d.dx);
+    if(d.dy>56 && !d.fired){ d.fired=true; suppressClick.current=Date.now()+500; fire(); }
   };
-  const up=()=>{
+  const up=e=>{
     const d=drag.current; drag.current=null;
     wrapRef.current?.classList.remove('cord-dragging');
-    if(d && d.dy>6) suppressClick.current=true;
+    setPull(0,0);
+    if(!d || d.fired) return;
+    // Plain click/tap (no real drag): toggle right here on pointerup.
+    // The click event that follows is suppressed by timestamp below,
+    // so it can never double-toggle; a stale suppress flag also can
+    // never swallow a later genuine click (it expires in 500ms).
+    if(d.dy<=6 && Math.abs(d.dx)<=6){ suppressClick.current=Date.now()+500; fire(); }
+    else suppressClick.current=Date.now()+500;
+  };
+  const cancel=()=>{
+    drag.current=null;
+    wrapRef.current?.classList.remove('cord-dragging');
     setPull(0,0);
   };
-  const click=()=>{ if(suppressClick.current){ suppressClick.current=false; return; } fire(); };
+  const click=e=>{
+    if(Date.now()<suppressClick.current) return; // already handled on pointerup/drag
+    fire(); // keyboard Enter/Space, or click without pointer sequence
+  };
   return <div ref={wrapRef} className={`pull-cord ${hidden?'cord-hidden':''}`} aria-hidden={hidden||undefined}>
     <span className="cord-line" aria-hidden="true"/>
     <button ref={knobRef} type="button" className="cord-knob" onClick={click}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
       aria-pressed={mode==='dark'}
       aria-label={mode==='dark'?'Pull to switch to light mode':'Pull to switch to dark mode'}
       title={mode==='dark'?'Pull for light':'Pull for dark'}>

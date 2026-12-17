@@ -124,22 +124,6 @@ export default function App(){
     return ()=>{ cancelled=true; };
   },[authed]);
 
-  // Spotlight/magic-card glow: pointer position -> CSS vars on the card
-  // under the pointer (desktop only, single rAF, transform-free paint).
-  useEffect(()=>{
-    if(reducedMotion() || !matchMedia('(pointer:fine)').matches) return;
-    let raf=0, ev=null;
-    const apply=()=>{ raf=0; if(!ev) return;
-      const card=ev.target.closest?.('.spot');
-      if(!card) return;
-      const r=card.getBoundingClientRect();
-      card.style.setProperty('--gx',((ev.clientX-r.left)/r.width*100).toFixed(1)+'%');
-      card.style.setProperty('--gy',((ev.clientY-r.top)/r.height*100).toFixed(1)+'%');
-    };
-    const move=e=>{ ev=e; if(!raf) raf=requestAnimationFrame(apply); };
-    addEventListener('pointermove',move,{passive:true});
-    return ()=>{ cancelAnimationFrame(raf); removeEventListener('pointermove',move); };
-  },[]);
 
   useEffect(()=>{
     document.title = path==='/admin' ? 'Admin — '+content.profile.name : content.site.pages.seoTitle;
@@ -149,7 +133,7 @@ export default function App(){
   const toggleMode=useCallback((origin)=>{
     const next=effectiveMode==='dark'?'light':'dark';
     const apply=()=>{ setMode(next); localStorage.setItem('jaber-theme-mode',next); };
-    // Circular reveal from the pull-cord knob (View Transitions API);
+    // Circular reveal from the nav theme button (View Transitions API);
     // instant fallback everywhere else / reduced motion.
     if(origin && document.startViewTransition && !reducedMotion()){
       const r=Math.hypot(Math.max(origin.x,innerWidth-origin.x),Math.max(origin.y,innerHeight-origin.y));
@@ -199,7 +183,6 @@ export default function App(){
   return <div className={`app ${effectiveMode}`} style={style}>
     <ScrollProgress/><CursorFollower/>
     <Nav content={content} path={path} navigate={navigate} mode={effectiveMode} toggleMode={toggleMode} menuOpen={menuOpen} setMenuOpen={setMenuOpen}/>
-    <PullCord mode={effectiveMode} toggleMode={toggleMode} hidden={menuOpen}/>
     <motion.main key={path} initial={{opacity:0,y:18,scale:.998}} animate={{opacity:1,y:0,scale:1}} transition={{duration:.42,ease:[.22,1,.36,1]}}>
       {renderPage(path,content,navigate,sendMessage)}
     </motion.main>
@@ -260,70 +243,6 @@ function Nav({content,path,navigate,mode,toggleMode,menuOpen,setMenuOpen}){
       <p>{content.profile.email}</p>
     </motion.div>}</AnimatePresence>
   </>;
-}
-
-// Pull-cord theme toggle (original implementation): drag the knob down
-// past the threshold (or click / press Enter) to flip light<->dark, with
-// a spring retract + gentle sway. Knob is a real button for keyboard/AT.
-function PullCord({mode,toggleMode,hidden}){
-  const wrapRef=useRef(null), knobRef=useRef(null);
-  const drag=useRef(null); const suppressClick=useRef(0);
-  const [hint,setHint]=useState(true);
-  useEffect(()=>{ const t=setTimeout(()=>setHint(false),5200); return ()=>clearTimeout(t); },[]);
-  const setPull=(dy,dx=0)=>{
-    const el=wrapRef.current; if(!el) return;
-    el.style.setProperty('--pull',dy+'px');
-    el.style.setProperty('--sway',(dx*.06).toFixed(2)+'deg');
-  };
-  const fire=()=>{
-    const r=knobRef.current?.getBoundingClientRect();
-    toggleMode(r?{x:r.left+r.width/2,y:r.top+r.height/2}:null);
-    setHint(false);
-  };
-  const down=e=>{
-    drag.current={y:e.clientY,x:e.clientX,dy:0,dx:0,fired:false};
-    wrapRef.current?.classList.add('cord-dragging');
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-  };
-  const move=e=>{
-    const d=drag.current; if(!d) return;
-    d.dy=Math.max(0,Math.min(96,e.clientY-d.y));
-    d.dx=e.clientX-d.x;
-    setPull(d.dy,d.dx);
-    if(d.dy>56 && !d.fired){ d.fired=true; suppressClick.current=Date.now()+500; fire(); }
-  };
-  const up=e=>{
-    const d=drag.current; drag.current=null;
-    wrapRef.current?.classList.remove('cord-dragging');
-    setPull(0,0);
-    if(!d || d.fired) return;
-    // Plain click/tap (no real drag): toggle right here on pointerup.
-    // The click event that follows is suppressed by timestamp below,
-    // so it can never double-toggle; a stale suppress flag also can
-    // never swallow a later genuine click (it expires in 500ms).
-    if(d.dy<=6 && Math.abs(d.dx)<=6){ suppressClick.current=Date.now()+500; fire(); }
-    else suppressClick.current=Date.now()+500;
-  };
-  const cancel=()=>{
-    drag.current=null;
-    wrapRef.current?.classList.remove('cord-dragging');
-    setPull(0,0);
-  };
-  const click=e=>{
-    if(Date.now()<suppressClick.current) return; // already handled on pointerup/drag
-    fire(); // keyboard Enter/Space, or click without pointer sequence
-  };
-  return <div ref={wrapRef} className={`pull-cord ${hidden?'cord-hidden':''}`} aria-hidden={hidden||undefined}>
-    <span className="cord-line" aria-hidden="true"/>
-    <button ref={knobRef} type="button" className="cord-knob" onClick={click}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}
-      aria-pressed={mode==='dark'}
-      aria-label={mode==='dark'?'Pull to switch to light mode':'Pull to switch to dark mode'}
-      title={mode==='dark'?'Pull for light':'Pull for dark'}>
-      {mode==='dark'?<Sun size={19}/>:<Moon size={19}/>}
-    </button>
-    {hint && <span className="cord-hint" aria-hidden="true">Pull</span>}
-  </div>;
 }
 
 // Magnetic wrapper (desktop fine-pointer only): child eases a few px
@@ -524,7 +443,7 @@ function Home({content,navigate,sendMessage}){
         <div className="reveal reveal-left"><p className="eyebrow"><span/> {sec.aboutEyebrow}</p><h2>{p.aboutTitle}</h2><p className="section-text">{p.aboutText}</p>
           <Link to="/about" navigate={navigate} className="text-link">{sec.aboutLink} <ArrowRight size={16}/></Link></div>
         <div className="highlight-stack">{content.highlights.map((h,i)=>
-          <div key={h.id} className={`highlight-card spot reveal reveal-scale delay-${i%3}`}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
+          <div key={h.id} className={`highlight-card reveal reveal-scale delay-${i%3}`}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
       </div>
     </section>
 
@@ -574,7 +493,7 @@ function BlindsProjects({projects,navigate,shareLabels}){
   return <div className="container blinds-wrap reveal">
     <div className="blinds" ref={trackRef} role="list">
       {items.map((pr,i)=><article key={pr.id} role="listitem"
-        className={`blind spot ${i===active?'blind-active':''}`}
+        className={`blind ${i===active?'blind-active':''}`}
         onMouseEnter={()=>setActive(i)} onFocus={()=>setActive(i)}>
         <Link to={`/projects/${pr.id}`} navigate={navigate} className="blind-link" data-cursor="View"
           aria-label={pr.title} draggable={false}>
@@ -599,7 +518,7 @@ function BlindsProjects({projects,navigate,shareLabels}){
   </div>;
 }
 function ProjectCard({project,navigate,shareLabels}){
-  return <article className="project-card spot">
+  return <article className="project-card">
     <Link to={`/projects/${project.id}`} navigate={navigate} className="card-link" data-cursor="View" draggable={false}>
       <div className="card-media"><Thumb image={project.image} title={project.title} category={project.category}/><span className="card-arrow"><ArrowUpRight size={18}/></span></div>
       <div className="card-body"><p className="card-meta">{project.category} · {fmtDate(project.date)}</p><h3>{project.title}</h3><p className="clamp-3">{project.description}</p>
@@ -608,7 +527,7 @@ function ProjectCard({project,navigate,shareLabels}){
     <ShareBar compact url={`${siteOrigin()}/projects/${project.id}`} title={project.title} text={project.description} labels={shareLabels}/></article>;
 }
 function BlogCard({blog,navigate,index=0,readMore='Read more',shareLabels}){
-  return <article className={`blog-card spot reveal reveal-scale delay-${index%3}`}>
+  return <article className={`blog-card reveal reveal-scale delay-${index%3}`}>
     <Link to={`/blog/${blog.slug}`} navigate={navigate} className="card-link" data-cursor="Read">
       <div className="card-media"><Thumb image={blog.image} title={blog.title} category={blog.category}/>
         <span className="date-pill">{fmtDate(blog.date)} · {blog.readTime}</span></div>
@@ -621,7 +540,7 @@ function SkillCards({skills}){
   const [open,setOpen]=useState(null);
   return <div className="skill-list">{skills.map((s,i)=>{
     const isOpen=open===s.id;
-    return <div key={s.id} className={`skill-row spot reveal ${isOpen?'open':''}`}>
+    return <div key={s.id} className={`skill-row reveal ${isOpen?'open':''}`}>
       <button className="skill-row-head" onClick={()=>setOpen(isOpen?null:s.id)} aria-expanded={isOpen}>
         <span className="row-num">{String(i+1).padStart(2,'0')}</span>
         <span className="row-title">{s.name}</span>
@@ -642,7 +561,7 @@ function ExperienceCards({items}){
   const [open,setOpen]=useState(null);
   return <div className="skill-list">{items.map((x,i)=>{
     const isOpen=open===x.id;
-    return <div key={x.id} className={`skill-row spot reveal ${isOpen?'open':''}`}>
+    return <div key={x.id} className={`skill-row reveal ${isOpen?'open':''}`}>
       <button className="skill-row-head" onClick={()=>setOpen(isOpen?null:x.id)} aria-expanded={isOpen}>
         <span className="row-num">{String(i+1).padStart(2,'0')}</span>
         <span className="row-title">{x.role}<small>{x.organization}</small></span>
@@ -674,7 +593,7 @@ function About({content,navigate}){
         <div className="reveal"><h2>{pg.introHeading}</h2><p className="lead">{p.aboutText}</p></div>
         <div className="reveal"><h2>{pg.objectiveHeading}</h2><p>{p.objective}</p></div>
         <div className="reveal"><h2>{pg.interestsHeading}</h2><div className="tags big">{p.interests.map(x=><span key={x}>{x}</span>)}</div></div>
-        <div className="highlight-grid">{content.highlights.map((h,i)=><div className="highlight-card spot reveal" key={h.id}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
+        <div className="highlight-grid">{content.highlights.map((h,i)=><div className="highlight-card reveal" key={h.id}><span className="highlight-num">0{i+1}</span><h3>{h.title}</h3><p>{h.text}</p></div>)}</div>
       </div>
     </section>
     <section className="section container"><SectionHead eyebrow={sec.skillsEyebrow} title={sec.skillsHeading} text={sec.skillsText}/>
@@ -684,7 +603,7 @@ function About({content,navigate}){
       <Timeline title={pg.educationHeading} icon={GraduationCap} items={content.education.map(x=>({title:x.degree,sub:x.institution,period:x.period,text:x.description}))} empty={pg.educationEmpty}/>
     </div></section>
     {content.achievements.length>0 && <section className="section container"><SectionHead eyebrow={pg.achievementsEyebrow} title={pg.achievementsHeading}/>
-      <div className="highlight-grid">{content.achievements.map(a=><div className="highlight-card spot reveal" key={a.id}><Trophy size={24}/><h3>{a.title}</h3><p className="card-meta">{a.date}</p><p>{a.description}</p></div>)}</div></section>}
+      <div className="highlight-grid">{content.achievements.map(a=><div className="highlight-card reveal" key={a.id}><Trophy size={24}/><h3>{a.title}</h3><p className="card-meta">{a.date}</p><p>{a.description}</p></div>)}</div></section>}
     <section className="container"><div className="cta-panel reveal reveal-scale"><h2>{sec.ctaHeading}</h2><p>{sec.ctaText}</p><Link to="/contact" navigate={navigate} className="btn light">{sec.ctaButton} <ArrowRight size={17}/></Link></div></section>
   </div>;
 }

@@ -367,6 +367,19 @@ function RotatingWord({words}){
   </AnimatePresence></span>;
 }
 
+/* Hairline: one original cursor-responsive line illustration (thin SVG
+   contour lines; layers drift a few px with the hero pointer vars).
+   Transform/opacity only; static on touch + reduced-motion via CSS. */
+function HairlineLines(){
+  const rows=[0,1,2,3,4,5,6];
+  return <svg className="hairline-lines" viewBox="0 0 720 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    {rows.map(i=><path key={i} className={`hl-row hl-${i%3}`}
+      d={`M-20 ${300+i*18} C 140 ${250+i*14}, 260 ${330+i*10}, 400 ${285+i*16} S 640 ${240+i*18}, 740 ${290+i*14}`}
+      fill="none" strokeWidth="1.2"/>)}
+    <circle className="hl-dot" cx="400" cy="285" r="4"/>
+  </svg>;
+}
+
 function Home({content,navigate,sendMessage}){
   const p=content.profile, hero=content.site.hero, sec=content.site.sections;
   const projects=content.projects.filter(x=>x.status==='published');
@@ -394,8 +407,7 @@ function Home({content,navigate,sendMessage}){
   const ring=hero.ringText.repeat(Math.max(1,Math.round(48/Math.max(8,hero.ringText.length))));
   return <>
     <section className="hero" ref={heroRef}>
-      <div className="aurora aurora-a"/><div className="aurora aurora-b"/><div className="aurora aurora-c"/>
-      <div className="dot-grid"/><div className="grain"/>
+      <HairlineLines/>
       <div className="container hero-inner">
         <div className="hero-copy">
           {hero.showBadge && <p className="availability hero-anim"><span className="pulse-dot"/>{p.availability}</p>}
@@ -412,7 +424,6 @@ function Home({content,navigate,sendMessage}){
           <div className="hero-anim"><Socials profile={p}/></div>
         </div>
         <div className="hero-photo-wrap">
-          <div className="photo-blob"/>
           <div className="hero-photo-card"><img src={p.photo} alt={p.name} fetchPriority="high" decoding="async"/></div>
           <div className="photo-outline" aria-hidden="true"/>
           {hero.chips.map((chip,i)=><div key={chip.id} className={`photo-chip chip-${i%2?'b':'a'}`}>
@@ -422,8 +433,6 @@ function Home({content,navigate,sendMessage}){
             <text><textPath href="#ringcirc">{ring}</textPath></text></svg>
             <span className="ring-center"><ArrowUpRight size={20}/></span>
           </div>
-          <span className="sparkle sparkle-1" aria-hidden="true">✦</span>
-          <span className="sparkle sparkle-2" aria-hidden="true">✦</span>
         </div>
       </div>
       <div className="container hero-bottom">
@@ -435,7 +444,7 @@ function Home({content,navigate,sendMessage}){
     </section>
 
     <div className="marquee" aria-hidden="true"><div className="marquee-track">
-      {[0,1].map(i=><span key={i}>{content.site.marquee.map(x=><b key={x.id}>{x.name} <i>✦</i></b>)}</span>)}
+      {[0,1].map(i=><span key={i}>{content.site.marquee.map(x=><b key={x.id}>{x.name} <i aria-hidden="true">·</i></b>)}</span>)}
     </div></div>
 
     <section className="section container">

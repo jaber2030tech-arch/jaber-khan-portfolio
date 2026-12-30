@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { flushSync } from 'react-dom';
+import { flushSync, createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowDown, ArrowRight, ArrowUpRight, Briefcase, CalendarBlank, CheckCircle, Clock, DownloadSimple, EnvelopeSimple, FacebookLogo, GithubLogo, GraduationCap, LinkedinLogo, List, MapPin, Moon, Phone, Printer, Sparkle, Sun, Trophy, WhatsappLogo, X, ShareIcon, LinkIcon, CheckIcon, TelegramIcon, XLogo } from './icons.js';
+import { ArrowDown, ArrowRight, ArrowUpRight, Briefcase, CalendarBlank, CheckCircle, Clock, DownloadSimple, EnvelopeSimple, FacebookLogo, GithubLogo, GraduationCap, LinkedinLogo, List, MapPin, Moon, Phone, Printer, Sparkle, Sun, Trophy, WhatsappLogo, X, ShareIcon, LinkIcon, CheckIcon, TelegramIcon, XLogo, PinterestLogo, RedditLogo } from './icons.js';
 import { mergeContent, uid } from './data.js';
 import { firebaseConfigured, getFirebase } from './firebase.js';
 import { SectionHead, fmtDate } from './ui.jsx';
@@ -517,7 +517,7 @@ function BlindsProjects({projects,navigate,shareLabels}){
           </span>
           <span className="blind-arrow" aria-hidden="true"><ArrowUpRight size={18}/></span>
         </Link>
-        <ShareBar compact url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} labels={shareLabels}/>
+        <ShareBar compact url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} image={pr.image} labels={shareLabels}/>
       </article>)}
     </div>
     <div className="blinds-controls">
@@ -533,7 +533,7 @@ function ProjectCard({project,navigate,shareLabels}){
       <div className="card-body"><p className="card-meta">{project.category} · {fmtDate(project.date)}</p><h3>{project.title}</h3><p className="clamp-3">{project.description}</p>
       <div className="tags">{(project.tags||[]).map(t=><span key={t}>{t}</span>)}</div></div>
     </Link>
-    <ShareBar compact url={`${siteOrigin()}/projects/${project.id}`} title={project.title} text={project.description} labels={shareLabels}/></article>;
+    <ShareBar compact url={`${siteOrigin()}/projects/${project.id}`} title={project.title} text={project.description} image={project.image} labels={shareLabels}/></article>;
 }
 function BlogCard({blog,navigate,index=0,readMore='Read more',shareLabels}){
   return <article className={`blog-card reveal reveal-scale delay-${index%3}`}>
@@ -543,7 +543,7 @@ function BlogCard({blog,navigate,index=0,readMore='Read more',shareLabels}){
       <div className="card-body"><p className="card-meta">{blog.category}</p><h3>{blog.title}</h3><p className="clamp-3">{blog.excerpt}</p>
       <span className="card-foot"><span className="text-link">{readMore} <ArrowRight size={15}/></span></span></div>
     </Link>
-    <ShareBar compact url={`${siteOrigin()}/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={shareLabels}/></article>;
+    <ShareBar compact url={`${siteOrigin()}/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} image={blog.image} labels={shareLabels}/></article>;
 }
 function SkillCards({skills}){
   const [open,setOpen]=useState(null);
@@ -629,31 +629,71 @@ function Timeline({title,icon:Icon,items,empty}){
 }
 
 
-function ShareBar({url,title,text='',labels={},compact=false}){
+function ShareBar({url,title,text='',image='',labels={},compact=false}){
   const [copied,setCopied]=useState(false);
+  const [open,setOpen]=useState(false);
+  const [pos,setPos]=useState(null);
+  const btnRef=useRef(null), menuRef=useRef(null);
   const u=encodeURIComponent(url), ti=encodeURIComponent(title), tx=encodeURIComponent(text?title+' — '+text:title);
+  const media=encodeURIComponent(image&&/^https?:\/\//.test(image)?image:image&&image.startsWith('/')?siteOrigin()+image:siteOrigin()+'/og-image.jpg');
   const links=[
     ['Facebook',FacebookLogo,`https://www.facebook.com/sharer/sharer.php?u=${u}`],
-    ['X',XLogo,`https://twitter.com/intent/tweet?url=${u}&text=${ti}`],
     ['WhatsApp',WhatsappLogo,`https://wa.me/?text=${tx}%20${u}`],
+    ['X',XLogo,`https://twitter.com/intent/tweet?url=${u}&text=${ti}`],
     ['LinkedIn',LinkedinLogo,`https://www.linkedin.com/sharing/share-offsite/?url=${u}`],
-    ['Telegram',TelegramIcon,`https://t.me/share/url?url=${u}&text=${ti}`]
+    ['Telegram',TelegramIcon,`https://t.me/share/url?url=${u}&text=${ti}`],
+    ['Pinterest',PinterestLogo,`https://pinterest.com/pin/create/button/?url=${u}&media=${media}&description=${tx}`],
+    ['Reddit',RedditLogo,`https://www.reddit.com/submit?url=${u}&title=${ti}`],
+    ['Email',EnvelopeSimple,`mailto:?subject=${ti}&body=${tx}%0A%0A${u}`]
   ];
   const copy=async e=>{ e.preventDefault(); e.stopPropagation();
     try{ await navigator.clipboard.writeText(url); }catch{
       const ta=document.createElement('textarea'); ta.value=url; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
-    setCopied(true); setTimeout(()=>setCopied(false),2000); };
-  const native=async e=>{ e.preventDefault(); e.stopPropagation();
+    setCopied(true); setTimeout(()=>{setCopied(false); setOpen(false); btnRef.current?.focus();},900); };
+  const native=async e=>{ e.preventDefault(); e.stopPropagation(); setOpen(false);
     try{ await navigator.share({title,text,url}); }catch{} };
+  const close=useCallback(()=>{ setOpen(false); btnRef.current?.focus(); },[]);
+  const toggle=e=>{ e.preventDefault(); e.stopPropagation();
+    if(open){ close(); return; }
+    const r=btnRef.current.getBoundingClientRect(), W=Math.min(320,innerWidth-24), H=340;
+    const left=Math.max(12,Math.min(r.right-W,innerWidth-W-12));
+    const top=r.bottom+8+H>innerHeight&&r.top>H+16?r.top-H-8:r.bottom+8;
+    setPos({left,top,width:W}); setOpen(true); };
+  useEffect(()=>{ if(!open) return;
+    const onKey=e=>{ if(e.key==='Escape') close(); };
+    const onDown=e=>{ if(!menuRef.current?.contains(e.target)&&!btnRef.current?.contains(e.target)) setOpen(false); };
+    const onScroll=()=>setOpen(false);
+    document.addEventListener('keydown',onKey); document.addEventListener('pointerdown',onDown);
+    addEventListener('scroll',onScroll,true); addEventListener('resize',onScroll);
+    menuRef.current?.querySelector('a,button')?.focus();
+    return ()=>{ document.removeEventListener('keydown',onKey); document.removeEventListener('pointerdown',onDown);
+      removeEventListener('scroll',onScroll,true); removeEventListener('resize',onScroll); };
+  },[open,close]);
   if(compact) return <div className="share-compact">
-    <button type="button" className="share-btn" onClick={typeof navigator!=='undefined'&&navigator.share?native:copy}
+    <button type="button" ref={btnRef} className="share-btn" onClick={toggle}
+      aria-haspopup="menu" aria-expanded={open}
       aria-label={(labels.shareLabel||'Share')+': '+title} title={labels.shareLabel||'Share'}>
       {copied?<CheckIcon size={16}/>:<ShareIcon size={16}/>}<span>{copied?(labels.shareCopied||'Copied!'):(labels.shareLabel||'Share')}</span></button>
+    {open&&pos&&createPortal(<div ref={menuRef} className="share-menu" role="menu" style={pos}
+      aria-label={(labels.shareLabel||'Share')+': '+title} onClick={e=>e.stopPropagation()}>
+      <p className="share-menu-title">{labels.shareLabel||'Share'}</p>
+      <div className="share-menu-grid">
+        {links.map(([name,Icon,href])=><a key={name} role="menuitem" className="share-menu-item" href={href}
+          {...(name==='Email'?{}:{target:'_blank',rel:'noreferrer'})} onClick={()=>setOpen(false)}
+          aria-label={'Share on '+name}><Icon size={17}/><span>{name}</span></a>)}
+        <button type="button" role="menuitem" className="share-menu-item" onClick={copy}>
+          {copied?<CheckIcon size={17}/>:<LinkIcon size={17}/>}<span>{copied?(labels.shareCopied||'Copied!'):(labels.shareCopy||'Copy link')}</span></button>
+        {typeof navigator!=='undefined'&&navigator.share &&
+          <button type="button" role="menuitem" className="share-menu-item" onClick={native}>
+            <ShareIcon size={17}/><span>{labels.shareNative||'Share…'}</span></button>}
+      </div>
+    </div>,document.querySelector('.app')||document.body)}
   </div>;
   return <div className="share-bar reveal">
     <span className="share-title"><ShareIcon size={16}/> {labels.shareLabel||'Share'}</span>
     <div className="share-links">
-      {links.map(([name,Icon,href])=><a key={name} className="share-chip" href={href} target="_blank" rel="noreferrer"
+      {links.map(([name,Icon,href])=><a key={name} className="share-chip" href={href}
+        {...(name==='Email'?{}:{target:'_blank',rel:'noreferrer'})}
         aria-label={'Share on '+name} title={name}><Icon size={16}/><span>{name}</span></a>)}
       <button type="button" className="share-chip" onClick={copy} title={labels.shareCopy||'Copy link'}>
         {copied?<CheckIcon size={16}/>:<LinkIcon size={16}/>}<span>{copied?(labels.shareCopied||'Copied!'):(labels.shareCopy||'Copy link')}</span></button>
@@ -717,7 +757,7 @@ function BlogDetail({content,navigate,slug}){
     <div className="article-body reveal">{blog.body.split(/\n\s*\n/).map((para,i)=>para.startsWith('## ')
       ? <h2 key={i}>{para.replace(/^##\s+/,'')}</h2> : <p key={i}>{para}</p>)}</div>
     <div className="tags big">{(blog.tags||[]).map(t=><span key={t}>#{t}</span>)}</div>
-    <ShareBar url={`${siteOrigin()}/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} labels={pg}/>
+    <ShareBar url={`${siteOrigin()}/blog/${blog.slug}`} title={blog.title} text={blog.excerpt} image={blog.image} labels={pg}/>
   </article>
   {related.length>0 && <section className="section container"><SectionHead eyebrow={pg.keepReadingEyebrow} title={pg.keepReadingHeading}/><div className="blog-grid">{related.map((b,i)=><BlogCard key={b.id} blog={b} navigate={navigate} index={i} readMore={sec.readMore} shareLabels={content.site.pages}/>)}</div></section>}
   </div>;
@@ -733,7 +773,7 @@ function ProjectDetail({content,navigate,id}){
     <div className="article-media reveal"><Thumb image={pr.image} title={pr.title} category={pr.category}/></div>
     <div className="article-body reveal">{(pr.details||pr.description).split(/\n\s*\n/).map((x,i)=><p key={i}>{x}</p>)}</div>
     <div className="tags big">{(pr.tags||[]).map(t=><span key={t}>{t}</span>)}</div>
-    <ShareBar url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} labels={pg}/>
+    <ShareBar url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} image={pr.image} labels={pg}/>
     {pr.link && (pr.link.startsWith('/') ? <button className="btn primary" onClick={()=>navigate(pr.link)}>{pg.openProject} <ArrowRight size={17}/></button>
       : <a className="btn primary" href={pr.link} target="_blank" rel="noreferrer">{pg.visitProject} <ArrowUpRight size={17}/></a>)}
   </section></div>;

@@ -1254,3 +1254,19 @@ html,body{overflow-x:clip}
 .stats-row strong span{font-size:inherit;color:inherit;font-weight:inherit}
 .tagline p{font-weight:700}
 .footer::before{display:none}
+
+/* v10 share popover menu */
+.share-menu{position:fixed;z-index:850;background:var(--surface);color:var(--ink);
+  border:1px solid var(--hairline);border-radius:16px;padding:14px;
+  box-shadow:0 24px 60px -24px rgba(20,32,28,.45);animation:share-menu-in .22s var(--ease)}
+@keyframes share-menu-in{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
+.share-menu-title{margin:0 0 10px;font-family:'Manrope';font-weight:800;font-size:14px}
+.share-menu-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.share-menu-item{display:flex;align-items:center;gap:9px;min-height:46px;padding:10px 12px;
+  border-radius:12px;border:1px solid var(--hairline);background:var(--bg);color:var(--ink);
+  font-weight:700;font-size:13.5px;text-align:left;cursor:pointer;
+  transition:background .25s,color .25s,border-color .25s,transform .25s var(--ease)}
+.share-menu-item:hover,.share-menu-item:focus-visible{background:var(--accent);border-color:var(--accent);color:#FDFCF9}
+.share-menu-item:active{transform:scale(.97)}
+@media(prefers-reduced-motion:reduce){.share-menu{animation:none}.share-menu-item{transition:none}}
+@media print{.share-menu{display:none!important}}

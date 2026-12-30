@@ -22,13 +22,29 @@ export default function App(){
   const [authed,setAuthed]=useState(()=>sessionStorage.getItem('jaber-admin')==='1');
   const [mode,setMode]=useState(()=>localStorage.getItem('jaber-theme-mode')||null);
   const [menuOpen,setMenuOpen]=useState(false);
-  const firstSave=useRef(true); const remoteDoc=useRef(undefined); const seededRef=useRef(false); const messagesRef=useRef(messages); messagesRef.current=messages;
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{ const t=setInterval(()=>setNow(Date.now()),60000); return ()=>clearInterval(t); },[]);
+  const remoteDoc=useRef(undefined); const seededRef=useRef(false); const messagesRef=useRef(messages); messagesRef.current=messages;
   const effectiveMode=mode||content.theme.mode||'light';
 
   const navigate=useCallback((to)=>{ if(to!==location.pathname) history.pushState({},'',to); setPath(to); setMenuOpen(false); window.scrollTo({top:0}); },[]);
   useEffect(()=>{ const onPop=()=>setPath(location.pathname); addEventListener('popstate',onPop); return ()=>removeEventListener('popstate',onPop); },[]);
 
   const setContent=useCallback((updater)=>{ setContentRaw(prev=>mergeContent(typeof updater==='function'?updater(prev):updater)); },[]);
+  // MANUAL SAVE ONLY (v12): content is written to localStorage/Firestore
+  // exclusively through this function, called from explicit Admin buttons
+  // (Save changes / Save draft / Publish / Schedule / Delete). No autosave.
+  const saveContent=useCallback(async(next)=>{
+    const merged=mergeContent(next); setSaveState('saving');
+    try{
+      localStorage.setItem(CONTENT_KEY,JSON.stringify(merged));
+      if(firebaseConfigured && authed){
+        const fb=await getFirebase(); const {doc,setDoc,serverTimestamp}=fb.firestore;
+        await setDoc(doc(fb.db,'site','content'),{...merged,updatedAt:serverTimestamp()});
+      }
+      setContentRaw(merged); setSaveState('saved'); return true;
+    }catch{ setSaveState('error'); return false; }
+  },[authed]);
   const setMessages=useCallback(async(next)=>{
     const prev=messagesRef.current; setMessagesRaw(next); localStorage.setItem(MSG_KEY,JSON.stringify(next));
     if(firebaseConfigured && authed){
@@ -76,22 +92,6 @@ export default function App(){
     mo.observe(document.body,{childList:true,subtree:true});
     return ()=>{ io.disconnect(); mo.disconnect(); };
   },[path]);
-
-  useEffect(()=>{
-    if(firstSave.current){ firstSave.current=false; return; }
-    setSaveState('saving');
-    const t=setTimeout(async()=>{
-      try{
-        localStorage.setItem(CONTENT_KEY,JSON.stringify(content));
-        if(firebaseConfigured && authed){
-          const fb=await getFirebase(); const {doc,setDoc,serverTimestamp}=fb.firestore;
-          await setDoc(doc(fb.db,'site','content'),{...content,updatedAt:serverTimestamp()});
-        }
-        setSaveState('saved');
-      }catch{ setSaveState('error'); }
-    },650);
-    return ()=>clearTimeout(t);
-  },[content,authed]);
 
   useEffect(()=>{
     if(!firebaseConfigured) return; let unsubs=[];
@@ -175,16 +175,20 @@ export default function App(){
   if(path==='/admin'){
     return <div className={`app ${effectiveMode}`} style={style}>
       {authed
-        ? <React.Suspense fallback={<div className="login-page"><p>Loading dashboard…</p></div>}><Admin content={content} setContent={setContent} messages={messages} setMessages={setMessages} saveState={saveState} firebaseMode={firebaseConfigured} onLogout={logout} navigate={navigate}/></React.Suspense>
+        ? <React.Suspense fallback={<div className="login-page"><p>Loading dashboard…</p></div>}><Admin content={content} saveContent={saveContent} messages={messages} setMessages={setMessages} saveState={saveState} firebaseMode={firebaseConfigured} onLogout={logout} navigate={navigate}/></React.Suspense>
         : <Login profile={content.profile} firebaseMode={firebaseConfigured} onLogin={login} navigate={navigate}/>}
     </div>;
   }
 
+  // Scheduled items stay hidden until their time arrives, then appear
+  // automatically (the 60s `now` tick re-renders an open page).
+  const isLive=x=>x.status==='published'||(x.status==='scheduled'&&x.scheduledAt&&new Date(x.scheduledAt).getTime()<=now);
+  const publicContent={...content,blogs:content.blogs.filter(isLive),projects:content.projects.filter(isLive)};
   return <div className={`app ${effectiveMode}`} style={style}>
     <ScrollProgress/><CursorFollower/>
     <Nav content={content} path={path} navigate={navigate} mode={effectiveMode} toggleMode={toggleMode} menuOpen={menuOpen} setMenuOpen={setMenuOpen}/>
     <motion.main key={path} initial={{opacity:0,y:18,scale:.998}} animate={{opacity:1,y:0,scale:1}} transition={{duration:.42,ease:[.22,1,.36,1]}}>
-      {renderPage(path,content,navigate,sendMessage)}
+      {renderPage(path,publicContent,navigate,sendMessage)}
     </motion.main>
     <Footer content={content} navigate={navigate}/>
     {content.profile.whatsapp && <a className="wa-float" href={`https://wa.me/${content.profile.whatsapp}`} target="_blank" rel="noreferrer" aria-label="Chat on WhatsApp"><WhatsappLogo size={24}/><span>WhatsApp</span></a>}
@@ -369,8 +373,8 @@ function RotatingWord({words}){
 
 function Home({content,navigate,sendMessage}){
   const p=content.profile, hero=content.site.hero, sec=content.site.sections;
-  const projects=content.projects.filter(x=>x.status==='published');
-  const blogs=content.blogs.filter(x=>x.status==='published').slice(0,3);
+  const projects=content.projects.filter(x=>(x.status==='published'||x.status==='scheduled'));
+  const blogs=content.blogs.filter(x=>(x.status==='published'||x.status==='scheduled')).slice(0,3);
   const heroRef=useRef(null);
   useEffect(()=>{
     const el=heroRef.current;
@@ -766,7 +770,7 @@ function ShareBar({url,title,text='',image='',labels={},compact=false}){
 function ProjectList({content,navigate}){
   const pg=content.site.pages;
   const [q,setQ]=useState(''); const [cat,setCat]=useState('All');
-  const projects=content.projects.filter(x=>x.status==='published');
+  const projects=content.projects.filter(x=>(x.status==='published'||x.status==='scheduled'));
   const cats=['All',...new Set(projects.map(x=>x.category).filter(Boolean))];
   const filtered=projects.filter(x=>(cat==='All'||x.category===cat)&&(x.title+x.description+x.category+(x.tags||[]).join(' ')).toLowerCase().includes(q.toLowerCase()));
   return <div className="page"><PageHero eyebrow={pg.projectsEyebrow} title={pg.projectsTitle} text={pg.projectsSub}/>
@@ -787,7 +791,7 @@ function ProjectList({content,navigate}){
 function BlogList({content,navigate}){
   const pg=content.site.pages, sec=content.site.sections;
   const [q,setQ]=useState(''); const [cat,setCat]=useState('All');
-  const blogs=content.blogs.filter(b=>b.status==='published');
+  const blogs=content.blogs.filter(b=>(b.status==='published'||b.status==='scheduled'));
   const cats=['All',...new Set(blogs.map(b=>b.category).filter(Boolean))];
   const filtered=blogs.filter(b=>(cat==='All'||b.category===cat)&&(b.title+b.excerpt+b.category).toLowerCase().includes(q.toLowerCase()));
   return <div className="page"><PageHero eyebrow={pg.blogEyebrow} title={pg.blogTitle} text={pg.blogSub}/>
@@ -806,9 +810,9 @@ function BlogList({content,navigate}){
 }
 function BlogDetail({content,navigate,slug}){
   const pg=content.site.pages, sec=content.site.sections;
-  const blog=content.blogs.find(b=>b.slug===slug&&b.status==='published');
+  const blog=content.blogs.find(b=>b.slug===slug&&(b.status==='published'||b.status==='scheduled'));
   if(!blog) return <section className="page narrow center"><h1 className="page-title">{pg.articleNotFound}</h1><button className="btn primary" onClick={()=>navigate('/blog')}>{pg.backToBlog}</button></section>;
-  const related=content.blogs.filter(b=>b.status==='published'&&b.id!==blog.id).slice(0,3);
+  const related=content.blogs.filter(b=>(b.status==='published'||b.status==='scheduled')&&b.id!==blog.id).slice(0,3);
   return <div className="page"><article className="container narrow">
     <button className="text-link back-link" onClick={()=>navigate('/blog')}>← {pg.backToBlog}</button>
     <p className="eyebrow reveal"><span/> {blog.category}</p><h1 className="article-title reveal">{blog.title}</h1>
@@ -824,7 +828,7 @@ function BlogDetail({content,navigate,slug}){
 }
 function ProjectDetail({content,navigate,id}){
   const pg=content.site.pages;
-  const pr=content.projects.find(x=>x.id===id&&x.status==='published');
+  const pr=content.projects.find(x=>x.id===id&&(x.status==='published'||x.status==='scheduled'));
   if(!pr) return <section className="page narrow center"><h1 className="page-title">{pg.projectNotFound}</h1><button className="btn primary" onClick={()=>navigate('/')}>{pg.notFoundButton}</button></section>;
   return <div className="page"><section className="container narrow">
     <button className="text-link back-link" onClick={()=>navigate('/projects')}>← {pg.backToProjects}</button>

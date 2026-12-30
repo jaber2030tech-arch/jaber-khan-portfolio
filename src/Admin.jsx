@@ -1,6 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Article, Briefcase, ChartBar, CheckCircle, DownloadSimple, EnvelopeSimple, GearSix, GraduationCap, House, LockKey, Palette, Plus, SignOut, Sparkle, Trash, Trophy, UploadSimple, UserCircle } from './icons.js';
-import { defaultContent, slugify, uid } from './data.js';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Article, ArrowDown, ArrowLeft, ArrowUp, Briefcase, CalendarBlank, CalendarClock, ChartBar, CheckCircle, Clock, DownloadSimple, EnvelopeSimple, GearSix, GraduationCap, House, LockKey, Palette, Pencil, Plus, Save, SignOut, Sparkle, Trash, Trophy, UploadSimple, UserCircle } from './icons.js';
+import { defaultContent, mergeContent, slugify, uid } from './data.js';
 import { Area, DragList, Field, FileField, ImageField, Select, Toggle } from './ui.jsx';
 
 const tabs = [
@@ -14,63 +14,129 @@ const presets = [
   ['Rose & Gold','#be123c','#d97706'],['Forest & Cream','#166534','#eab308']
 ];
 
-export default function Admin({ content, setContent, messages, setMessages, saveState, firebaseMode, onLogout, navigate }) {
+export default function Admin({ content:savedContent, saveContent, messages, setMessages, saveState, firebaseMode, onLogout, navigate }) {
   const [tab,setTab]=useState('overview');
   const [query,setQuery]=useState('');
+  const [editing,setEditing]=useState(null); // {kind:'blogs'|'projects', id, schedule:bool}
   const importRef=useRef(null);
+  // MANUAL SAVE ONLY (v12): every edit lives in this local draft state.
+  // Nothing is written to Firestore/localStorage until an explicit
+  // Save / Publish / Schedule / Delete button calls saveContent().
+  const [draft,setDraft]=useState(()=>structuredClone(savedContent));
+  const content=draft;
+  const dirty=useMemo(()=>JSON.stringify(draft)!==JSON.stringify(savedContent),[draft,savedContent]);
+  const dirtyRef=useRef(false); dirtyRef.current=dirty;
+  // Pick up fresh saved content (e.g. Firestore snapshot) only when clean,
+  // so an in-progress edit is never overwritten under the user.
+  useEffect(()=>{ if(!dirtyRef.current) setDraft(structuredClone(savedContent)); },[savedContent]);
+  useEffect(()=>{
+    const warn=e=>{ if(dirtyRef.current){ e.preventDefault(); e.returnValue=''; } };
+    addEventListener('beforeunload',warn); return ()=>removeEventListener('beforeunload',warn);
+  },[]);
+  const setContent=(updater)=>setDraft(prev=>mergeContent(typeof updater==='function'?updater(prev):updater));
   const p=content.profile;
   const setProfile=(patch)=>setContent(c=>({...c,profile:{...c.profile,...patch}}));
   const setList=(key,list)=>setContent(c=>({...c,[key]:list}));
   const updateItem=(key,id,patch)=>setList(key, content[key].map(x=>x.id===id?{...x,...patch}:x));
   const setSite=(group,patch)=>setContent(c=>({...c,site:{...c.site,[group]:{...c.site[group],...patch}}}));
   const setHeroList=(key,list)=>setSite('hero',{[key]:list});
-  const removeItem=(key,id)=>{ if(confirm('Delete this item permanently?')) setList(key, content[key].filter(x=>x.id!==id)); };
+  const removeItem=(key,id)=>{ if(confirm('Delete this item? Press "Save changes" afterwards to apply.')) setList(key, content[key].filter(x=>x.id!==id)); };
   const stats=useMemo(()=>({
     projects:content.projects.length, publishedProjects:content.projects.filter(x=>x.status==='published').length,
     blogs:content.blogs.length, publishedBlogs:content.blogs.filter(x=>x.status==='published').length,
     drafts:[...content.projects,...content.blogs].filter(x=>x.status==='draft').length,
+    scheduled:[...content.projects,...content.blogs].filter(x=>x.status==='scheduled').length,
     unread:messages.filter(m=>!m.read).length
   }),[content,messages]);
+
+  const guardLeave=()=>!dirty||confirm('You have unsaved changes. They will stay in the dashboard until you save or discard them. Continue?');
+  const switchTab=(id)=>{ if(id===tab) return; if(!guardLeave()) return; setTab(id); setQuery(''); setEditing(null); };
+  async function saveAll(next=draft){ return saveContent(next); }
+  function discard(){ if(confirm('Discard all unsaved changes?')){ setDraft(structuredClone(savedContent)); setEditing(null); } }
+
+  // --- Blog / project list + editor helpers ---
+  const uniqueSlug=(title,selfId)=>{
+    const base=slugify(title)||'post'; let slug=base, n=2;
+    while(content.blogs.some(b=>b.id!==selfId&&b.slug===slug)) slug=`${base}-${n++}`;
+    return slug;
+  };
+  function newItem(kind){
+    const item=kind==='blogs'
+      ? {id:uid(),title:'New blog post',slug:uniqueSlug('new-blog-post',null)+'-'+uid().slice(0,4),category:'Technology',excerpt:'',body:'',image:'',date:new Date().toISOString().slice(0,10),status:'draft',scheduledAt:'',readTime:'3 min read',tags:[]}
+      : {id:uid(),title:'New project',category:'Web Development',description:'',details:'',image:'',link:'',tags:[],status:'draft',scheduledAt:'',featured:false,date:new Date().toISOString().slice(0,10)};
+    setList(kind,[item,...content[kind]]);
+    setEditing({kind,id:item.id,schedule:false});
+  }
+  async function deleteItem(kind,id){
+    const item=content[kind].find(x=>x.id===id);
+    if(!confirm(`Delete "${item?.title||'this item'}" permanently? This saves immediately.`)) return;
+    const next={...draft,[kind]:draft[kind].filter(x=>x.id!==id)};
+    setDraft(next); if(editing?.id===id) setEditing(null);
+    await saveContent(next);
+  }
+  function moveItem(kind,id,dir){
+    const list=[...content[kind]]; const i=list.findIndex(x=>x.id===id); const j=i+dir;
+    if(i<0||j<0||j>=list.length) return;
+    [list[i],list[j]]=[list[j],list[i]]; setList(kind,list);
+  }
+  async function applyStatus(kind,item,status){
+    let patch={status};
+    if(status==='scheduled'){
+      if(!item.scheduledAt){ alert('Please pick a date and time for scheduling first.'); return; }
+      const when=new Date(item.scheduledAt);
+      if(isNaN(when)||when.getTime()<=Date.now()){ alert('Scheduled time must be in the future.'); return; }
+      patch={status,scheduledAt:when.toISOString(),date:when.toISOString().slice(0,10)};
+    }
+    if(status==='published') patch={status,scheduledAt:''};
+    const next={...draft,[kind]:draft[kind].map(x=>x.id===item.id?{...x,...patch}:x)};
+    setDraft(next);
+    const ok=await saveContent(next);
+    if(ok) setEditing(null); else alert('Save failed — check your connection and try again. Your post is still here in the editor.');
+  }
 
   function exportBackup(){
     const blob=new Blob([JSON.stringify({content,messages,exportedAt:new Date().toISOString()},null,2)],{type:'application/json'});
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='jaber-portfolio-backup.json'; a.click(); URL.revokeObjectURL(a.href);
   }
   async function importBackup(file){
-    try{ const data=JSON.parse(await file.text()); if(!data.content) throw new Error(); setContent(data.content); if(Array.isArray(data.messages)) setMessages(data.messages); alert('Backup imported successfully.'); }
+    try{ const data=JSON.parse(await file.text()); if(!data.content) throw new Error(); setDraft(mergeContent(data.content)); if(Array.isArray(data.messages)) setMessages(data.messages); alert('Backup imported into the editor. Press "Save changes" to apply it.'); }
     catch{ alert('This backup file could not be imported.'); }
   }
 
   return <div className="admin-shell">
     <aside className="admin-side">
-      <button className="admin-brand" onClick={()=>navigate('/')}><span>{p.name.split(' ').map(x=>x[0]).slice(-2).join('')}</span><div><strong>{p.shortName}</strong><small>Admin Dashboard</small></div></button>
-      <nav>{tabs.map(([id,label,Icon])=><button key={id} className={tab===id?'active':''} onClick={()=>setTab(id)}><Icon size={19}/>{label}{id==='messages'&&stats.unread>0&&<em>{stats.unread}</em>}</button>)}</nav>
+      <button className="admin-brand" onClick={()=>{if(guardLeave())navigate('/');}}><span>{p.name.split(' ').map(x=>x[0]).slice(-2).join('')}</span><div><strong>{p.shortName}</strong><small>Admin Dashboard</small></div></button>
+      <nav>{tabs.map(([id,label,Icon])=><button key={id} className={tab===id?'active':''} onClick={()=>switchTab(id)}><Icon size={19}/>{label}{id==='messages'&&stats.unread>0&&<em>{stats.unread}</em>}</button>)}</nav>
       <div className="admin-side-foot">
-        <button onClick={()=>navigate('/')}><House size={18}/> View website</button>
-        <button onClick={onLogout}><SignOut size={18}/> Log out</button>
+        <button onClick={()=>{if(guardLeave())navigate('/');}}><House size={18}/> View website</button>
+        <button onClick={()=>{if(guardLeave())onLogout();}}><SignOut size={18}/> Log out</button>
       </div>
     </aside>
 
     <main className="admin-main">
       <header className="admin-top">
         <div><p className="eyebrow"><span/> {firebaseMode?'Firebase connected':'Local mode'}</p><h1>{tabs.find(t=>t[0]===tab)[1]}</h1></div>
-        <div className={`save-pill ${saveState}`}>{saveState==='saving'?'Saving…':saveState==='error'?'Save failed — check connection':'All changes saved'}</div>
+        <div className="save-bar">
+          <div className={`save-pill ${saveState==='error'?'error':dirty?'unsaved':saveState}`}>{saveState==='saving'?'Saving…':saveState==='error'?'Save failed — check connection':dirty?'● Unsaved changes':'All changes saved'}</div>
+          {dirty && <button className="mini-btn" onClick={discard}>Discard changes</button>}
+          <button className="add-btn" disabled={!dirty||saveState==='saving'} onClick={()=>saveAll()}><Save size={17}/> Save changes</button>
+        </div>
       </header>
 
-      {!firebaseMode && <div className="notice"><strong>Local mode:</strong> changes save in this browser instantly. To make admin updates visible to every visitor on every device, connect Firebase using the steps in the Bangla README, then redeploy. Use Backup regularly until then.</div>}
+      {!firebaseMode && <div className="notice"><strong>Local mode:</strong> nothing auto-saves — press Save changes / Publish and it saves in this browser. To make admin updates visible to every visitor on every device, connect Firebase using the steps in the Bangla README, then redeploy. Use Backup regularly until then.</div>}
 
       {tab==='overview' && <>
         <div className="stat-grid">
-          {[['Projects',stats.projects,`${stats.publishedProjects} published`],['Blog posts',stats.blogs,`${stats.publishedBlogs} published`],['Drafts',stats.drafts,'not visible to visitors'],['Unread messages',stats.unread,'from contact form']].map(([a,b,c])=><div className="stat-card" key={a}><span>{a}</span><strong>{b}</strong><small>{c}</small></div>)}
+          {[['Projects',stats.projects,`${stats.publishedProjects} published`],['Blog posts',stats.blogs,`${stats.publishedBlogs} published`],['Drafts',stats.drafts,'not visible to visitors'],['Scheduled',stats.scheduled,'auto-publish at set time'],['Unread messages',stats.unread,'from contact form']].map(([a,b,c])=><div className="stat-card" key={a}><span>{a}</span><strong>{b}</strong><small>{c}</small></div>)}
         </div>
         <div className="admin-grid-2">
           <section className="panel"><h3>Quick actions</h3><div className="quick-grid">
-            <button onClick={()=>setTab('blogs')}><Plus/> Write blog post</button>
-            <button onClick={()=>setTab('projects')}><Plus/> Add project</button>
-            <button onClick={()=>setTab('headerHero')}><UserCircle/> Edit hero section</button>
-            <button onClick={()=>setTab('theme')}><Palette/> Change colors</button>
+            <button onClick={()=>{switchTab('blogs');}}><Plus/> Write blog post</button>
+            <button onClick={()=>{switchTab('projects');}}><Plus/> Add project</button>
+            <button onClick={()=>switchTab('headerHero')}><UserCircle/> Edit hero section</button>
+            <button onClick={()=>switchTab('theme')}><Palette/> Change colors</button>
             <button onClick={exportBackup}><DownloadSimple/> Download backup</button>
-            <button onClick={()=>navigate('/')}><House/> Preview website</button>
+            <button onClick={()=>{if(guardLeave())navigate('/');}}><House/> Preview website</button>
           </div></section>
           <section className="panel"><h3>Content checklist</h3><ul className="check-list">
             <li className={p.photo?'done':''}><CheckCircle/> Profile photo</li>
@@ -80,7 +146,7 @@ export default function Admin({ content, setContent, messages, setMessages, save
             <li className={p.github?'done':''}><CheckCircle/> GitHub link {p.github?'':'— optional, add in Contact tab'}</li>
           </ul></section>
         </div>
-        <section className="panel"><h3>How drag & drop works</h3><p className="muted">In Projects, Blogs, Skills, Education, Experience and Achievements, drag any card by its ⠿ handle to change the order shown on the website. On mobile, use the ↑ ↓ buttons. Images can also be dragged directly into image boxes.</p></section>
+        <section className="panel"><h3>How drag & drop works</h3><p className="muted">Blog Posts and Projects show a clean list — use Edit to open one item, Schedule to set a publish time, and the ↑ ↓ buttons to reorder. Nothing auto-saves: press Save changes, Save draft, Publish or Schedule to store your work. Images can be dragged directly into image boxes.</p></section>
       </>}
 
       {tab==='headerHero' && <>
@@ -199,47 +265,13 @@ export default function Admin({ content, setContent, messages, setMessages, save
             <button className="mini-btn danger align-end" onClick={()=>removeItem('skills',item.id)}><Trash/> Delete</button></div>} /></section>
       </>}
 
-      {tab==='projects' && <section className="panel">
-        <div className="panel-head"><div><h3>Projects</h3><p className="muted">Drag cards to reorder. Drafts stay hidden from visitors.</p></div>
-        <button className="add-btn" onClick={()=>setList('projects',[{id:uid(),title:'New project',category:'Web Development',description:'',details:'',image:'',link:'',tags:[],status:'draft',featured:false,date:new Date().toISOString().slice(0,10)},...content.projects])}><Plus/> Add project</button></div>
-        <input className="search-input" placeholder="Search projects…" value={query} onChange={e=>setQuery(e.target.value)}/>
-        <DragList items={content.projects.filter(x=>(x.title+x.category).toLowerCase().includes(query.toLowerCase()))}
-          onReorder={l=>{ if(!query) setList('projects',l); }} emptyText="No projects found."
-          renderItem={item=><div className="form-grid">
-            <ImageField label="Project image" value={item.image} onChange={v=>updateItem('projects',item.id,{image:v})}/>
-            <div className="form-stack">
-              <Field label="Title" value={item.title} onChange={v=>updateItem('projects',item.id,{title:v})}/>
-              <div className="form-grid"><Field label="Category" value={item.category} onChange={v=>updateItem('projects',item.id,{category:v})}/>
-              <Select label="Status" value={item.status} onChange={v=>updateItem('projects',item.id,{status:v})} options={[{value:'published',label:'Published'},{value:'draft',label:'Draft'}]}/></div>
-              <Area label="Short description" rows={2} value={item.description} onChange={v=>updateItem('projects',item.id,{description:v})}/>
-              <Area label="Full details" rows={4} value={item.details} onChange={v=>updateItem('projects',item.id,{details:v})}/>
-              <div className="form-grid"><Field label="Project link" value={item.link} onChange={v=>updateItem('projects',item.id,{link:v})} placeholder="https://…"/>
-              <Field label="Tags (comma separated)" value={(item.tags||[]).join(', ')} onChange={v=>updateItem('projects',item.id,{tags:v.split(',').map(x=>x.trim()).filter(Boolean)})}/></div>
-              <div className="inline-row"><Toggle label="Featured on homepage" checked={item.featured} onChange={v=>updateItem('projects',item.id,{featured:v})}/><span className="spacer"/>
-              <button className="mini-btn danger" onClick={()=>removeItem('projects',item.id)}><Trash/> Delete</button></div>
-            </div></div>} />
-      </section>}
+      {tab==='projects' && <ContentManager kind="projects" items={content.projects} savedIds={new Set(savedContent.projects.map(x=>x.id))}
+        query={query} setQuery={setQuery} editing={editing} setEditing={setEditing}
+        onNew={newItem} onDelete={deleteItem} onMove={moveItem} updateItem={updateItem} applyStatus={applyStatus} uniqueSlug={uniqueSlug}/>}
 
-      {tab==='blogs' && <section className="panel">
-        <div className="panel-head"><div><h3>Blog posts</h3><p className="muted">Write, edit, publish or keep as draft. Drag to reorder.</p></div>
-        <button className="add-btn" onClick={()=>setList('blogs',[{id:uid(),title:'New blog post',slug:slugify('new-blog-post-'+Date.now()),category:'Technology',excerpt:'',body:'',image:'',date:new Date().toISOString().slice(0,10),status:'draft',readTime:'3 min read',tags:[]},...content.blogs])}><Plus/> New post</button></div>
-        <input className="search-input" placeholder="Search blog posts…" value={query} onChange={e=>setQuery(e.target.value)}/>
-        <DragList items={content.blogs.filter(x=>(x.title+x.category).toLowerCase().includes(query.toLowerCase()))}
-          onReorder={l=>{ if(!query) setList('blogs',l); }} emptyText="No blog posts found."
-          renderItem={item=><div className="form-grid">
-            <ImageField label="Thumbnail image" value={item.image} onChange={v=>updateItem('blogs',item.id,{image:v})}/>
-            <div className="form-stack">
-              <Field label="Title" value={item.title} onChange={v=>updateItem('blogs',item.id,{title:v,slug:slugify(v)})}/>
-              <div className="form-grid"><Field label="Category" value={item.category} onChange={v=>updateItem('blogs',item.id,{category:v})}/>
-              <Select label="Status" value={item.status} onChange={v=>updateItem('blogs',item.id,{status:v})} options={[{value:'published',label:'Published'},{value:'draft',label:'Draft'}]}/></div>
-              <div className="form-grid"><Field label="Publish date" type="date" value={item.date} onChange={v=>updateItem('blogs',item.id,{date:v})}/>
-              <Field label="Read time" value={item.readTime} onChange={v=>updateItem('blogs',item.id,{readTime:v})}/></div>
-              <Area label="Short description" rows={2} value={item.excerpt} onChange={v=>updateItem('blogs',item.id,{excerpt:v})}/>
-              <Area label="Full article" rows={9} value={item.body} onChange={v=>updateItem('blogs',item.id,{body:v})} hint="Blank line = new paragraph. Start a line with ## for a heading."/>
-              <Field label="Tags (comma separated)" value={(item.tags||[]).join(', ')} onChange={v=>updateItem('blogs',item.id,{tags:v.split(',').map(x=>x.trim()).filter(Boolean)})}/>
-              <button className="mini-btn danger align-end" onClick={()=>removeItem('blogs',item.id)}><Trash/> Delete post</button>
-            </div></div>} />
-      </section>}
+      {tab==='blogs' && <ContentManager kind="blogs" items={content.blogs} savedIds={new Set(savedContent.blogs.map(x=>x.id))}
+        query={query} setQuery={setQuery} editing={editing} setEditing={setEditing}
+        onNew={newItem} onDelete={deleteItem} onMove={moveItem} updateItem={updateItem} applyStatus={applyStatus} uniqueSlug={uniqueSlug}/>}
 
       {tab==='cv' && <>
         <section className="panel form-stack"><h3>CV file</h3>
@@ -321,10 +353,106 @@ export default function Admin({ content, setContent, messages, setMessages, save
         <hr/>
         <h3>Reset website</h3>
         <p className="muted">Restore the original starter content. Download a backup first.</p>
-        <button className="btn danger-btn small align-start" onClick={()=>{if(confirm('Reset all content to the starter version?'))setContent(structuredClone(defaultContent));}}><Trash/> Reset to starter content</button>
+        <button className="btn danger-btn small align-start" onClick={()=>{if(confirm('Reset all content to the starter version? It applies only after you press Save changes.'))setDraft(structuredClone(defaultContent));}}><Trash/> Reset to starter content</button>
       </section>}
     </main>
   </div>;
+}
+
+function statusBadge(item){
+  if(item.status==='scheduled'&&item.scheduledAt&&new Date(item.scheduledAt).getTime()>Date.now())
+    return <span className="status-badge scheduled"><CalendarClock size={13}/> Scheduled · {new Date(item.scheduledAt).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})}</span>;
+  if(item.status==='published'||item.status==='scheduled') return <span className="status-badge published">Published</span>;
+  return <span className="status-badge draft">Draft</span>;
+}
+const toLocalInput=iso=>{ if(!iso) return ''; const d=new Date(iso); if(isNaN(d)) return '';
+  const pad=n=>String(n).padStart(2,'0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const initialsOf=t=>(t||'?').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('');
+
+function ContentManager({kind,items,savedIds,query,setQuery,editing,setEditing,onNew,onDelete,onMove,updateItem,applyStatus,uniqueSlug}){
+  const isBlog=kind==='blogs';
+  const label=isBlog?'Blog posts':'Projects';
+  const editItem=editing?.kind===kind?items.find(x=>x.id===editing.id):null;
+  const filtered=items.filter(x=>(x.title+' '+(x.category||'')).toLowerCase().includes(query.toLowerCase()));
+
+  if(editItem){
+    const item=editItem;
+    const setTitle=v=>{
+      // Slug stays stable for an already-saved post (no collision/overwrite);
+      // a brand-new post gets a unique slug from its title.
+      const patch=savedIds.has(item.id)?{title:v}:{title:v,slug:uniqueSlug(v,item.id)};
+      updateItem(kind,item.id,patch);
+    };
+    return <section className="panel">
+      <div className="panel-head">
+        <button className="mini-btn" onClick={()=>setEditing(null)}><ArrowLeft size={16}/> Back to list</button>
+        {statusBadge(item)}
+      </div>
+      <h3 className="editor-title">{savedIds.has(item.id)?'Edit':'New'} {isBlog?'blog post':'project'}</h3>
+      <div className="form-grid">
+        <ImageField label={isBlog?'Thumbnail image':'Project image'} value={item.image} onChange={v=>updateItem(kind,item.id,{image:v})}/>
+        <div className="form-stack">
+          <Field label="Title" value={item.title} onChange={setTitle}/>
+          <div className="form-grid"><Field label="Category" value={item.category} onChange={v=>updateItem(kind,item.id,{category:v})}/>
+          {isBlog
+            ? <Field label="Publish date" type="date" value={item.date} onChange={v=>updateItem(kind,item.id,{date:v})}/>
+            : <Field label="Date" type="date" value={item.date||''} onChange={v=>updateItem(kind,item.id,{date:v})}/>}</div>
+          {isBlog && <Field label="Read time" value={item.readTime} onChange={v=>updateItem(kind,item.id,{readTime:v})}/>}
+          <Area label="Short description" rows={2} value={isBlog?item.excerpt:item.description}
+            onChange={v=>updateItem(kind,item.id,isBlog?{excerpt:v}:{description:v})}/>
+          <Area label={isBlog?'Full article':'Full details'} rows={9} value={isBlog?item.body:item.details}
+            onChange={v=>updateItem(kind,item.id,isBlog?{body:v}:{details:v})}
+            hint={isBlog?'Blank line = new paragraph. Start a line with ## for a heading.':undefined}/>
+          {!isBlog && <Field label="Project link" value={item.link} onChange={v=>updateItem(kind,item.id,{link:v})} placeholder="https://…"/>}
+          <Field label="Tags (comma separated)" value={(item.tags||[]).join(', ')} onChange={v=>updateItem(kind,item.id,{tags:v.split(',').map(x=>x.trim()).filter(Boolean)})}/>
+          {!isBlog && <Toggle label="Featured on homepage" checked={item.featured} onChange={v=>updateItem(kind,item.id,{featured:v})}/>}
+        </div>
+      </div>
+      <div className={`schedule-box ${editing.schedule?'highlight':''}`}>
+        <label className="field"><span><CalendarClock size={15}/> Schedule publish date &amp; time</span>
+          <input type="datetime-local" autoFocus={editing.schedule} value={toLocalInput(item.scheduledAt)}
+            onChange={e=>updateItem(kind,item.id,{scheduledAt:e.target.value?new Date(e.target.value).toISOString():''})}/></label>
+        <p className="muted">Scheduled {isBlog?'posts':'projects'} stay hidden until this time, then appear on the website automatically.</p>
+      </div>
+      <div className="editor-actions">
+        <button className="btn ghost small" onClick={()=>applyStatus(kind,item,'draft')}>Save draft</button>
+        <button className="btn ghost small" onClick={()=>applyStatus(kind,item,'scheduled')}><CalendarClock size={16}/> Schedule</button>
+        <span className="spacer"/>
+        <button className="mini-btn danger" onClick={()=>onDelete(kind,item.id)}><Trash/> Delete</button>
+        <button className="btn primary small" onClick={()=>applyStatus(kind,item,'published')}>{isBlog?'Publish post':'Publish project'}</button>
+      </div>
+      <p className="muted editor-note">Nothing auto-saves. Your {isBlog?'post':'project'} is stored only when you press Save draft, Schedule or Publish — and it stays saved after reload.</p>
+    </section>;
+  }
+
+  return <section className="panel">
+    <div className="panel-head"><div><h3>{label}</h3>
+      <p className="muted">{items.length} total · {items.filter(x=>x.status==='published').length} published · {items.filter(x=>x.status==='draft').length} draft · {items.filter(x=>x.status==='scheduled').length} scheduled</p></div>
+      <button className="add-btn" onClick={()=>onNew(kind)}><Plus/> {isBlog?'New post':'Add project'}</button></div>
+    <input className="search-input" placeholder={`Search ${label.toLowerCase()}…`} value={query} onChange={e=>setQuery(e.target.value)}/>
+    {!filtered.length && <div className="empty-box">No {label.toLowerCase()} found.</div>}
+    <div className="content-list">{filtered.map(item=>{
+      const idx=items.findIndex(x=>x.id===item.id);
+      return <article className="content-row" key={item.id}>
+        {item.image
+          ? <img className="content-thumb" src={item.image} alt=""/>
+          : <span className="content-thumb initials">{initialsOf(item.title)}</span>}
+        <div className="content-row-main">
+          <strong>{item.title||'Untitled'}</strong>
+          <small>{item.category||'—'}{item.date?` · ${item.date}`:''}</small>
+          {statusBadge(item)}
+        </div>
+        <div className="content-row-actions">
+          <button className="icon-btn" title="Move up" aria-label="Move up" disabled={idx===0} onClick={()=>onMove(kind,item.id,-1)}><ArrowUp size={15}/></button>
+          <button className="icon-btn" title="Move down" aria-label="Move down" disabled={idx===items.length-1} onClick={()=>onMove(kind,item.id,1)}><ArrowDown size={15}/></button>
+          <button className="mini-btn" onClick={()=>setEditing({kind,id:item.id,schedule:false})}><Pencil size={15}/> Edit</button>
+          <button className="mini-btn" onClick={()=>setEditing({kind,id:item.id,schedule:true})}><CalendarClock size={15}/> Schedule</button>
+          <button className="mini-btn danger" onClick={()=>onDelete(kind,item.id)}><Trash size={15}/> Delete</button>
+        </div>
+      </article>;
+    })}</div>
+  </section>;
 }
 
 function TextGroup({ title, values, onChange, fields }) {

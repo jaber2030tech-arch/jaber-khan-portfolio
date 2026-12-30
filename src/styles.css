@@ -1245,7 +1245,11 @@ html,body{overflow-x:clip}
 }
 /* Project showcase carousel */
 .show-wrap{position:relative}
-.show-track{display:flex;gap:24px;overflow-x:auto;scroll-snap-type:x proximity;
+/* No scroll-snap on desktop: several cards are visible and the overflow
+   can be smaller than one card, so card-start snap points past the first
+   are unreachable and proximity snap would pull intermediate stops back
+   to the start, trapping prev/next. Mobile (one card per view) snaps. */
+.show-track{display:flex;gap:24px;overflow-x:auto;scroll-snap-type:none;
   scroll-behavior:smooth;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
   padding:6px 2px 18px;scrollbar-width:none;cursor:grab}
 .show-track::-webkit-scrollbar{display:none}
@@ -1307,7 +1311,7 @@ html,body{overflow-x:clip}
 .show-arrows .icon-circle:disabled{opacity:.38;cursor:default}
 .show-arrows .icon-circle:disabled:hover{border-color:var(--hairline);color:inherit}
 @media(max-width:640px){
-  .show-track{margin-inline:-20px;padding-inline:20px;scroll-padding-inline:20px}
+  .show-track{margin-inline:-20px;padding-inline:20px;scroll-padding-inline:20px;scroll-snap-type:x proximity}
   .show-card{flex-basis:85vw}
   .show-controls{gap:16px}
   .show-dots{display:none}

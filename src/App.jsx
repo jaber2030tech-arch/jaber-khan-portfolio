@@ -500,18 +500,42 @@ function ProjectCarousel({projects,navigate,shareLabels}){
   const [progress,setProgress]=useState(0);
   const step=()=>{ const el=trackRef.current; const card=el?.firstElementChild;
     return card?card.getBoundingClientRect().width+24:360; };
+  // Reachable scroll position for each card, clamped to the actual scroll
+  // range. When the overflow is smaller than one step (e.g. 3 cards on
+  // desktop), i*step overshoots max for every card past the first, so
+  // clamping alone would give several cards the same end position and
+  // Previous would target that same clamped spot and never move back.
+  // Spread that clamped tail evenly between the last reachable card
+  // position and max so every index has its own reachable stop and
+  // prev/next/dots work in both directions at any width.
+  const positions=()=>{ const el=trackRef.current; const s=step();
+    if(!el||items.length<2) return items.map((_,i)=>i*s);
+    const max=Math.max(0,el.scrollWidth-el.clientWidth);
+    if(max<=0) return items.map(()=>0);
+    const pos=items.map((_,i)=>Math.min(i*s,max));
+    const tail=pos.findIndex((p,i)=>i>0&&i*s>max);
+    if(tail>0&&tail<items.length-1){ const from=pos[tail-1],count=items.length-tail;
+      for(let i=tail;i<items.length;i++) pos[i]=from+(max-from)*((i-tail+1)/count); }
+    return pos; };
   const goTo=i=>{ const el=trackRef.current; if(!el) return;
-    el.scrollTo({left:i*step(),behavior:reducedMotion()?'auto':'smooth'}); };
+    const pos=positions();
+    const target=pos[Math.max(0,Math.min(items.length-1,i))]??0;
+    el.scrollTo({left:target,behavior:reducedMotion()?'auto':'smooth'}); };
   const scrollBy=dir=>goTo(Math.max(0,Math.min(items.length-1,active+dir)));
   useEffect(()=>{ const el=trackRef.current; if(!el) return;
     let raf=0;
     const onScroll=()=>{ if(raf) return; raf=requestAnimationFrame(()=>{ raf=0;
       const max=el.scrollWidth-el.clientWidth;
       setProgress(max>0?Math.min(1,el.scrollLeft/max):0);
-      setActive(max>0&&el.scrollLeft>=max-4?items.length-1:Math.max(0,Math.min(items.length-1,Math.round(el.scrollLeft/step()))));
+      const pos=positions();
+      let nearest=0;
+      pos.forEach((p,i)=>{ if(Math.abs(p-el.scrollLeft)<Math.abs(pos[nearest]-el.scrollLeft)) nearest=i; });
+      setActive(nearest);
     }); };
-    el.addEventListener('scroll',onScroll,{passive:true}); onScroll();
-    return ()=>{ el.removeEventListener('scroll',onScroll); cancelAnimationFrame(raf); };
+    el.addEventListener('scroll',onScroll,{passive:true});
+    addEventListener('resize',onScroll); onScroll();
+    return ()=>{ el.removeEventListener('scroll',onScroll);
+      removeEventListener('resize',onScroll); cancelAnimationFrame(raf); };
   },[items.length]);
   // Desktop drag-to-scroll (pointer fine only); a real drag suppresses the
   // click that follows so cards don't open accidentally.

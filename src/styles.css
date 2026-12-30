@@ -1358,3 +1358,26 @@ html,body{overflow-x:clip}
   .save-bar{width:100%}
   .editor-actions .btn,.editor-actions .mini-btn{flex:1;justify-content:center}
 }
+
+/* ===== Admin modal dialogs (in-app, replaces native confirm/alert) ===== */
+.admin-dialog-overlay{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;
+  background:rgba(11,46,37,.45);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);
+  animation:adminDialogFade .2s var(--ease)}
+.admin-dialog{width:min(440px,100%);max-height:calc(100dvh - 40px);overflow-y:auto;background:var(--surface);
+  color:var(--ink);border:1px solid var(--hairline);border-radius:var(--r-xl);padding:28px;
+  box-shadow:0 32px 70px -24px rgba(11,46,37,.45);animation:adminDialogIn .25s var(--ease)}
+.admin-dialog h2{font-size:22px;font-weight:800;margin-bottom:10px}
+.admin-dialog p{margin:0;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
+.admin-dialog-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap;margin-top:24px}
+.admin-dialog-actions .btn{min-height:44px;justify-content:center}
+@keyframes adminDialogFade{from{opacity:0}to{opacity:1}}
+@keyframes adminDialogIn{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+@media(max-width:480px){
+  .admin-dialog-overlay{padding:14px}
+  .admin-dialog{padding:22px;max-height:calc(100dvh - 28px)}
+  .admin-dialog-actions{flex-direction:column-reverse}
+  .admin-dialog-actions .btn{width:100%}
+}
+@media(prefers-reduced-motion:reduce){
+  .admin-dialog-overlay,.admin-dialog{animation:none}
+}

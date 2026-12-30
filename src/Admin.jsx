@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Article, ArrowDown, ArrowLeft, ArrowUp, Briefcase, CalendarBlank, CalendarClock, ChartBar, CheckCircle, Clock, DownloadSimple, EnvelopeSimple, GearSix, GraduationCap, House, LockKey, Palette, Pencil, Plus, Save, SignOut, Sparkle, Trash, Trophy, UploadSimple, UserCircle } from './icons.js';
 import { defaultContent, mergeContent, slugify, uid } from './data.js';
 import { Area, DragList, Field, FileField, ImageField, Select, Toggle } from './ui.jsx';
@@ -19,6 +19,46 @@ export default function Admin({ content:savedContent, saveContent, messages, set
   const [query,setQuery]=useState('');
   const [editing,setEditing]=useState(null); // {kind:'blogs'|'projects', id, schedule:bool}
   const importRef=useRef(null);
+  // In-app modal dialogs (no native confirm/alert): askDialog() resolves
+  // true/false; showAlert() is a one-button notice.
+  const [dialog,setDialog]=useState(null);
+  const dialogResolve=useRef(null);
+  const dialogTrigger=useRef(null);
+  const dialogCancelRef=useRef(null);
+  const dialogOkRef=useRef(null);
+  const dialogTitleId=useId();
+  const dialogMsgId=useId();
+  const askDialog=(opts)=>new Promise(resolve=>{
+    dialogTrigger.current=document.activeElement;
+    dialogResolve.current=resolve;
+    setDialog({cancelLabel:'Cancel',confirmLabel:'OK',...opts});
+  });
+  const showAlert=(title,message)=>askDialog({title,message,alertOnly:true,confirmLabel:'OK'});
+  const closeDialog=(result)=>{
+    const resolve=dialogResolve.current; dialogResolve.current=null;
+    setDialog(null);
+    const trigger=dialogTrigger.current; dialogTrigger.current=null;
+    if(trigger&&trigger.isConnected&&typeof trigger.focus==='function') trigger.focus();
+    if(resolve) resolve(result);
+  };
+  useEffect(()=>{
+    if(!dialog) return;
+    // Focus the safe choice first (Cancel for confirms, OK for notices).
+    const target=dialog.alertOnly?dialogOkRef.current:dialogCancelRef.current;
+    target?.focus();
+    const prevOverflow=document.body.style.overflow;
+    document.body.style.overflow='hidden';
+    return ()=>{ document.body.style.overflow=prevOverflow; };
+  },[dialog]);
+  const onDialogKeyDown=e=>{
+    if(e.key==='Escape'){ e.preventDefault(); closeDialog(false); return; }
+    if(e.key!=='Tab') return;
+    const buttons=[dialogCancelRef.current,dialogOkRef.current].filter(Boolean);
+    if(!buttons.length) return;
+    const first=buttons[0], last=buttons[buttons.length-1];
+    if(e.shiftKey&&document.activeElement===first){ e.preventDefault(); last.focus(); }
+    else if(!e.shiftKey&&document.activeElement===last){ e.preventDefault(); first.focus(); }
+  };
   // MANUAL SAVE ONLY (v12): every edit lives in this local draft state.
   // Nothing is written to Firestore/localStorage until an explicit
   // Save / Publish / Schedule / Delete button calls saveContent().
@@ -49,7 +89,10 @@ export default function Admin({ content:savedContent, saveContent, messages, set
   const updateItem=(key,id,patch)=>setList(key, content[key].map(x=>x.id===id?{...x,...patch}:x));
   const setSite=(group,patch)=>setContent(c=>({...c,site:{...c.site,[group]:{...c.site[group],...patch}}}));
   const setHeroList=(key,list)=>setSite('hero',{[key]:list});
-  const removeItem=(key,id)=>{ if(confirm('Delete this item? Press "Save changes" afterwards to apply.')) setList(key, content[key].filter(x=>x.id!==id)); };
+  const removeItem=async(key,id)=>{
+    if(await askDialog({title:'Delete this item?',message:'Press "Save changes" afterwards to apply.',confirmLabel:'Delete',danger:true}))
+      setList(key, content[key].filter(x=>x.id!==id));
+  };
   const stats=useMemo(()=>({
     projects:content.projects.length, publishedProjects:content.projects.filter(x=>x.status==='published').length,
     blogs:content.blogs.length, publishedBlogs:content.blogs.filter(x=>x.status==='published').length,
@@ -58,15 +101,20 @@ export default function Admin({ content:savedContent, saveContent, messages, set
     unread:messages.filter(m=>!m.read).length
   }),[content,messages]);
 
-  const guardLeave=()=>!dirty||confirm('You have unsaved changes. They will stay in the dashboard until you save or discard them. Continue?');
-  const switchTab=(id)=>{ if(id===tab) return; if(!guardLeave()) return; setTab(id); setQuery(''); setEditing(null); };
+  const guardLeave=async()=>!dirty||askDialog({title:'Unsaved changes',message:'You have unsaved changes. They will stay in the dashboard until you save or discard them. Continue?',confirmLabel:'Continue'});
+  const leaveTo=async(action)=>{ if(await guardLeave()) action(); };
+  const switchTab=async(id)=>{ if(id===tab) return; if(!await guardLeave()) return; setTab(id); setQuery(''); setEditing(null); };
   async function saveAll(next=draft){
     const seq=editSeq.current;
     const ok=await saveContent(next);
     if(ok) clearDirtyIfUnchanged(seq);
     return ok;
   }
-  function discard(){ if(confirm('Discard all unsaved changes?')){ setDraft(structuredClone(savedContent)); setDirty(false); setEditing(null); } }
+  async function discard(){
+    if(await askDialog({title:'Discard unsaved changes?',message:'All unsaved changes will be lost. Saved content stays as it is.',confirmLabel:'Discard',danger:true})){
+      setDraft(structuredClone(savedContent)); setDirty(false); setEditing(null);
+    }
+  }
 
   // --- Blog / project list + editor helpers ---
   const uniqueSlug=(title,selfId)=>{
@@ -83,7 +131,7 @@ export default function Admin({ content:savedContent, saveContent, messages, set
   }
   async function deleteItem(kind,id){
     const item=content[kind].find(x=>x.id===id);
-    if(!confirm(`Delete "${item?.title||'this item'}" permanently? This saves immediately.`)) return;
+    if(!await askDialog({title:`Delete ${kind==='blogs'?'blog post':'project'}?`,message:`"${item?.title||'this item'}" will be deleted permanently. This saves immediately.`,confirmLabel:'Delete',danger:true})) return;
     const next={...draft,[kind]:draft[kind].filter(x=>x.id!==id)};
     setDraft(next); if(editing?.id===id) setEditing(null);
     const seq=editSeq.current;
@@ -98,9 +146,9 @@ export default function Admin({ content:savedContent, saveContent, messages, set
   async function applyStatus(kind,item,status){
     let patch={status};
     if(status==='scheduled'){
-      if(!item.scheduledAt){ alert('Please pick a date and time for scheduling first.'); return; }
+      if(!item.scheduledAt){ await showAlert('Pick a date and time','Please pick a date and time for scheduling first.'); return; }
       const when=new Date(item.scheduledAt);
-      if(isNaN(when)||when.getTime()<=Date.now()){ alert('Scheduled time must be in the future.'); return; }
+      if(isNaN(when)||when.getTime()<=Date.now()){ await showAlert('Scheduled time must be in the future','Please choose a date and time that is still to come.'); return; }
       patch={status,scheduledAt:when.toISOString(),date:when.toISOString().slice(0,10)};
     }
     if(status==='published') patch={status,scheduledAt:''};
@@ -109,7 +157,7 @@ export default function Admin({ content:savedContent, saveContent, messages, set
     const seq=editSeq.current;
     const ok=await saveContent(next);
     if(ok){ clearDirtyIfUnchanged(seq); setEditing(null); }
-    else { setDirty(true); alert('Save failed — check your connection and try again. Your post is still here in the editor.'); }
+    else { setDirty(true); await showAlert('Save failed','Check your connection and try again. Your post is still here in the editor — nothing was lost.'); }
   }
 
   function exportBackup(){
@@ -117,17 +165,17 @@ export default function Admin({ content:savedContent, saveContent, messages, set
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='jaber-portfolio-backup.json'; a.click(); URL.revokeObjectURL(a.href);
   }
   async function importBackup(file){
-    try{ const data=JSON.parse(await file.text()); if(!data.content) throw new Error(); markDirty(); setDraft(mergeContent(data.content)); if(Array.isArray(data.messages)) setMessages(data.messages); alert('Backup imported into the editor. Press "Save changes" to apply it.'); }
-    catch{ alert('This backup file could not be imported.'); }
+    try{ const data=JSON.parse(await file.text()); if(!data.content) throw new Error(); markDirty(); setDraft(mergeContent(data.content)); if(Array.isArray(data.messages)) setMessages(data.messages); await showAlert('Backup imported','The backup is loaded in the editor. Press "Save changes" to apply it.'); }
+    catch{ await showAlert('Import failed','This backup file could not be imported.'); }
   }
 
   return <div className="admin-shell">
     <aside className="admin-side">
-      <button className="admin-brand" onClick={()=>{if(guardLeave())navigate('/');}}><span>{p.name.split(' ').map(x=>x[0]).slice(-2).join('')}</span><div><strong>{p.shortName}</strong><small>Admin Dashboard</small></div></button>
+      <button className="admin-brand" onClick={()=>leaveTo(()=>navigate('/'))}><span>{p.name.split(' ').map(x=>x[0]).slice(-2).join('')}</span><div><strong>{p.shortName}</strong><small>Admin Dashboard</small></div></button>
       <nav>{tabs.map(([id,label,Icon])=><button key={id} className={tab===id?'active':''} onClick={()=>switchTab(id)}><Icon size={19}/>{label}{id==='messages'&&stats.unread>0&&<em>{stats.unread}</em>}</button>)}</nav>
       <div className="admin-side-foot">
-        <button onClick={()=>{if(guardLeave())navigate('/');}}><House size={18}/> View website</button>
-        <button onClick={()=>{if(guardLeave())onLogout();}}><SignOut size={18}/> Log out</button>
+        <button onClick={()=>leaveTo(()=>navigate('/'))}><House size={18}/> View website</button>
+        <button onClick={()=>leaveTo(onLogout)}><SignOut size={18}/> Log out</button>
       </div>
     </aside>
 
@@ -154,7 +202,7 @@ export default function Admin({ content:savedContent, saveContent, messages, set
             <button onClick={()=>switchTab('headerHero')}><UserCircle/> Edit hero section</button>
             <button onClick={()=>switchTab('theme')}><Palette/> Change colors</button>
             <button onClick={exportBackup}><DownloadSimple/> Download backup</button>
-            <button onClick={()=>{if(guardLeave())navigate('/');}}><House/> Preview website</button>
+            <button onClick={()=>leaveTo(()=>navigate('/'))}><House/> Preview website</button>
           </div></section>
           <section className="panel"><h3>Content checklist</h3><ul className="check-list">
             <li className={p.photo?'done':''}><CheckCircle/> Profile photo</li>
@@ -352,7 +400,7 @@ export default function Admin({ content:savedContent, saveContent, messages, set
           <div className="inline-row">
             <a className="mini-btn" href={`mailto:${m.email}`}>Reply by email</a>
             <button className="mini-btn" onClick={()=>setMessages(messages.map(x=>x.id===m.id?{...x,read:!x.read}:x))}>{m.read?'Mark unread':'Mark read'}</button>
-            <button className="mini-btn danger" onClick={()=>{if(confirm('Delete this message?'))setMessages(messages.filter(x=>x.id!==m.id));}}><Trash/> Delete</button>
+            <button className="mini-btn danger" onClick={async()=>{if(await askDialog({title:'Delete this message?',message:'This message will be deleted permanently.',confirmLabel:'Delete',danger:true}))setMessages(messages.filter(x=>x.id!==m.id));}}><Trash/> Delete</button>
           </div></article>)}</div>
       </section>}
 
@@ -371,9 +419,20 @@ export default function Admin({ content:savedContent, saveContent, messages, set
         <hr/>
         <h3>Reset website</h3>
         <p className="muted">Restore the original starter content. Download a backup first.</p>
-        <button className="btn danger-btn small align-start" onClick={()=>{if(confirm('Reset all content to the starter version? It applies only after you press Save changes.')){markDirty();setDraft(structuredClone(defaultContent));}}}><Trash/> Reset to starter content</button>
+        <button className="btn danger-btn small align-start" onClick={async()=>{if(await askDialog({title:'Reset all content?',message:'Content will return to the starter version. It applies only after you press Save changes.',confirmLabel:'Reset',danger:true})){markDirty();setDraft(structuredClone(defaultContent));}}}><Trash/> Reset to starter content</button>
       </section>}
     </main>
+    {dialog && <div className="admin-dialog-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)closeDialog(false);}}>
+      <div className="admin-dialog" role={dialog.alertOnly?'alertdialog':'dialog'} aria-modal="true"
+        aria-labelledby={dialogTitleId} aria-describedby={dialogMsgId} onKeyDown={onDialogKeyDown}>
+        <h2 id={dialogTitleId}>{dialog.title}</h2>
+        <p id={dialogMsgId}>{dialog.message}</p>
+        <div className="admin-dialog-actions">
+          {!dialog.alertOnly && <button type="button" ref={dialogCancelRef} className="btn ghost small" onClick={()=>closeDialog(false)}>{dialog.cancelLabel}</button>}
+          <button type="button" ref={dialogOkRef} className={`btn small ${dialog.danger?'danger-btn':'primary'}`} onClick={()=>closeDialog(true)}>{dialog.confirmLabel}</button>
+        </div>
+      </div>
+    </div>}
   </div>;
 }
 

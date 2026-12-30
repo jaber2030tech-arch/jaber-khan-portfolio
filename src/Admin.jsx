@@ -24,8 +24,17 @@ export default function Admin({ content:savedContent, saveContent, messages, set
   // Save / Publish / Schedule / Delete button calls saveContent().
   const [draft,setDraft]=useState(()=>structuredClone(savedContent));
   const content=draft;
-  const dirty=useMemo(()=>JSON.stringify(draft)!==JSON.stringify(savedContent),[draft,savedContent]);
+  // Dirty = the user actually edited since last load/save/discard.
+  // NEVER deep-compare draft vs savedContent: in Firebase mode the draft
+  // is initialised from local/default content before the first Firestore
+  // snapshot arrives, and saved docs carry extra fields (updatedAt
+  // Timestamp, missing scheduledAt, merged defaults) — a JSON compare
+  // then reports "unsaved" forever and blocks the snapshot sync below.
+  const [dirty,setDirty]=useState(false);
   const dirtyRef=useRef(false); dirtyRef.current=dirty;
+  const editSeq=useRef(0); // bumped on every user edit
+  const markDirty=()=>{ editSeq.current+=1; setDirty(true); };
+  const clearDirtyIfUnchanged=(seq)=>{ if(editSeq.current===seq) setDirty(false); };
   // Pick up fresh saved content (e.g. Firestore snapshot) only when clean,
   // so an in-progress edit is never overwritten under the user.
   useEffect(()=>{ if(!dirtyRef.current) setDraft(structuredClone(savedContent)); },[savedContent]);
@@ -33,7 +42,7 @@ export default function Admin({ content:savedContent, saveContent, messages, set
     const warn=e=>{ if(dirtyRef.current){ e.preventDefault(); e.returnValue=''; } };
     addEventListener('beforeunload',warn); return ()=>removeEventListener('beforeunload',warn);
   },[]);
-  const setContent=(updater)=>setDraft(prev=>mergeContent(typeof updater==='function'?updater(prev):updater));
+  const setContent=(updater)=>{ markDirty(); setDraft(prev=>mergeContent(typeof updater==='function'?updater(prev):updater)); };
   const p=content.profile;
   const setProfile=(patch)=>setContent(c=>({...c,profile:{...c.profile,...patch}}));
   const setList=(key,list)=>setContent(c=>({...c,[key]:list}));
@@ -51,8 +60,13 @@ export default function Admin({ content:savedContent, saveContent, messages, set
 
   const guardLeave=()=>!dirty||confirm('You have unsaved changes. They will stay in the dashboard until you save or discard them. Continue?');
   const switchTab=(id)=>{ if(id===tab) return; if(!guardLeave()) return; setTab(id); setQuery(''); setEditing(null); };
-  async function saveAll(next=draft){ return saveContent(next); }
-  function discard(){ if(confirm('Discard all unsaved changes?')){ setDraft(structuredClone(savedContent)); setEditing(null); } }
+  async function saveAll(next=draft){
+    const seq=editSeq.current;
+    const ok=await saveContent(next);
+    if(ok) clearDirtyIfUnchanged(seq);
+    return ok;
+  }
+  function discard(){ if(confirm('Discard all unsaved changes?')){ setDraft(structuredClone(savedContent)); setDirty(false); setEditing(null); } }
 
   // --- Blog / project list + editor helpers ---
   const uniqueSlug=(title,selfId)=>{
@@ -72,7 +86,9 @@ export default function Admin({ content:savedContent, saveContent, messages, set
     if(!confirm(`Delete "${item?.title||'this item'}" permanently? This saves immediately.`)) return;
     const next={...draft,[kind]:draft[kind].filter(x=>x.id!==id)};
     setDraft(next); if(editing?.id===id) setEditing(null);
-    await saveContent(next);
+    const seq=editSeq.current;
+    const ok=await saveContent(next);
+    if(ok) clearDirtyIfUnchanged(seq); else setDirty(true);
   }
   function moveItem(kind,id,dir){
     const list=[...content[kind]]; const i=list.findIndex(x=>x.id===id); const j=i+dir;
@@ -90,8 +106,10 @@ export default function Admin({ content:savedContent, saveContent, messages, set
     if(status==='published') patch={status,scheduledAt:''};
     const next={...draft,[kind]:draft[kind].map(x=>x.id===item.id?{...x,...patch}:x)};
     setDraft(next);
+    const seq=editSeq.current;
     const ok=await saveContent(next);
-    if(ok) setEditing(null); else alert('Save failed — check your connection and try again. Your post is still here in the editor.');
+    if(ok){ clearDirtyIfUnchanged(seq); setEditing(null); }
+    else { setDirty(true); alert('Save failed — check your connection and try again. Your post is still here in the editor.'); }
   }
 
   function exportBackup(){
@@ -99,7 +117,7 @@ export default function Admin({ content:savedContent, saveContent, messages, set
     const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='jaber-portfolio-backup.json'; a.click(); URL.revokeObjectURL(a.href);
   }
   async function importBackup(file){
-    try{ const data=JSON.parse(await file.text()); if(!data.content) throw new Error(); setDraft(mergeContent(data.content)); if(Array.isArray(data.messages)) setMessages(data.messages); alert('Backup imported into the editor. Press "Save changes" to apply it.'); }
+    try{ const data=JSON.parse(await file.text()); if(!data.content) throw new Error(); markDirty(); setDraft(mergeContent(data.content)); if(Array.isArray(data.messages)) setMessages(data.messages); alert('Backup imported into the editor. Press "Save changes" to apply it.'); }
     catch{ alert('This backup file could not be imported.'); }
   }
 
@@ -353,7 +371,7 @@ export default function Admin({ content:savedContent, saveContent, messages, set
         <hr/>
         <h3>Reset website</h3>
         <p className="muted">Restore the original starter content. Download a backup first.</p>
-        <button className="btn danger-btn small align-start" onClick={()=>{if(confirm('Reset all content to the starter version? It applies only after you press Save changes.'))setDraft(structuredClone(defaultContent));}}><Trash/> Reset to starter content</button>
+        <button className="btn danger-btn small align-start" onClick={()=>{if(confirm('Reset all content to the starter version? It applies only after you press Save changes.')){markDirty();setDraft(structuredClone(defaultContent));}}}><Trash/> Reset to starter content</button>
       </section>}
     </main>
   </div>;

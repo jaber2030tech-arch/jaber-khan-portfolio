@@ -367,19 +367,6 @@ function RotatingWord({words}){
   </AnimatePresence></span>;
 }
 
-/* Hairline: one original cursor-responsive line illustration (thin SVG
-   contour lines; layers drift a few px with the hero pointer vars).
-   Transform/opacity only; static on touch + reduced-motion via CSS. */
-function HairlineLines(){
-  const rows=[0,1,2,3,4,5,6];
-  return <svg className="hairline-lines" viewBox="0 0 720 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    {rows.map(i=><path key={i} className={`hl-row hl-${i%3}`}
-      d={`M-20 ${300+i*18} C 140 ${250+i*14}, 260 ${330+i*10}, 400 ${285+i*16} S 640 ${240+i*18}, 740 ${290+i*14}`}
-      fill="none" strokeWidth="1.2"/>)}
-    <circle className="hl-dot" cx="400" cy="285" r="4"/>
-  </svg>;
-}
-
 function Home({content,navigate,sendMessage}){
   const p=content.profile, hero=content.site.hero, sec=content.site.sections;
   const projects=content.projects.filter(x=>x.status==='published');
@@ -407,7 +394,7 @@ function Home({content,navigate,sendMessage}){
   const ring=hero.ringText.repeat(Math.max(1,Math.round(48/Math.max(8,hero.ringText.length))));
   return <>
     <section className="hero" ref={heroRef}>
-      <HairlineLines/>
+      <div className="hero-backdrop" aria-hidden="true"><span className="hero-mesh"/><span className="hero-dots"/></div>
       <div className="container hero-inner">
         <div className="hero-copy">
           {hero.showBadge && <p className="availability hero-anim"><span className="pulse-dot"/>{p.availability}</p>}
@@ -425,7 +412,7 @@ function Home({content,navigate,sendMessage}){
         </div>
         <div className="hero-photo-wrap">
           <div className="hero-photo-card"><img src={p.photo} alt={p.name} fetchPriority="high" decoding="async"/></div>
-          <div className="photo-outline" aria-hidden="true"/>
+          <div className="photo-ring" aria-hidden="true"/><div className="photo-outline" aria-hidden="true"/>
           {hero.chips.map((chip,i)=><div key={chip.id} className={`photo-chip chip-${i%2?'b':'a'}`}>
             {i%2?<Sparkle size={15}/>:<MapPin size={15}/>}<span><small>{chip.name}</small>{chip.value}</span></div>)}
           <div className="ring-badge" aria-hidden="true">
@@ -461,7 +448,7 @@ function Home({content,navigate,sendMessage}){
     <section className="section projects-section">
       <div className="container"><div className="section-row"><SectionHead eyebrow={sec.projectsEyebrow} title={sec.projectsHeading} text={sec.projectsText}/><Link to="/projects" navigate={navigate} className="btn ghost">{sec.projectsLink} <ArrowRight size={16}/></Link></div></div>
       {projects.length
-        ? <BlindsProjects projects={projects} navigate={navigate} shareLabels={content.site.pages}/>
+        ? <ProjectCarousel projects={projects} navigate={navigate} shareLabels={content.site.pages}/>
         : <div className="container"><div className="empty-box">{sec.projectsEmpty}</div></div>}
     </section>
 
@@ -491,38 +478,87 @@ function Home({content,navigate,sendMessage}){
   </>;
 }
 
-function BlindsProjects({projects,navigate,shareLabels}){
-  // Featured projects as expanding "blinds" panels on desktop
-  // (hover/focus widens a panel, click opens it); on mobile the same
-  // markup becomes a swipeable snap row with prev/next controls.
-  const items=[...projects].sort((a,b)=>(b.featured?1:0)-(a.featured?1:0)).slice(0,5);
-  const [active,setActive]=useState(0);
+function ShowcaseCover({project,index}){
+  if(project.image) return <img className="show-cover-img" src={project.image} alt={project.title} loading="lazy" decoding="async" draggable={false}/>;
+  const seed=[...(project.category||'')+(project.title||'')].reduce((a,c)=>a+c.charCodeAt(0),0);
+  const [a,b,c]=THUMB_PALETTES[seed%THUMB_PALETTES.length];
+  const initials=(project.title||project.category||'JK').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase();
+  return <span className="show-cover-fallback" role="img" aria-label={project.title}
+    style={{background:`radial-gradient(120% 140% at 88% 0%, ${c}40 0%, transparent 55%),linear-gradient(135deg, ${a}, ${b})`}}>
+    <span className="show-cover-index" aria-hidden="true">{String(index+1).padStart(2,'0')}</span>
+    <span className="show-cover-initials" aria-hidden="true">{initials}</span>
+  </span>;
+}
+function ProjectCarousel({projects,navigate,shareLabels}){
+  // Beautiful project cards in a horizontal scroll-snap carousel:
+  // desktop drag + arrows + dots/progress, mobile swipe. Native scroll
+  // with momentum, snap proximity (no page-scroll trap), keyboard arrows.
+  const items=[...projects].sort((a,b)=>(b.featured?1:0)-(a.featured?1:0)).slice(0,8);
   const trackRef=useRef(null);
-  const scrollBy=dir=>{ const el=trackRef.current; if(el) el.scrollBy({left:dir*Math.min(360,el.clientWidth*.85),behavior:reducedMotion()?'auto':'smooth'}); };
-  return <div className="container blinds-wrap reveal">
-    <div className="blinds" ref={trackRef} role="list">
-      {items.map((pr,i)=><article key={pr.id} role="listitem"
-        className={`blind ${i===active?'blind-active':''}`}
-        onMouseEnter={()=>setActive(i)} onFocus={()=>setActive(i)}>
-        <Link to={`/projects/${pr.id}`} navigate={navigate} className="blind-link" data-cursor="View"
-          aria-label={pr.title} draggable={false}>
-          <span className="blind-media"><Thumb image={pr.image} title={pr.title} category={pr.category}/></span>
-          <span className="blind-shade" aria-hidden="true"/>
-          <span className="blind-index" aria-hidden="true">{String(i+1).padStart(2,'0')}</span>
-          <span className="blind-body">
-            <span className="blind-cat">{pr.category}</span>
-            <span className="blind-title">{pr.title}</span>
-            <span className="blind-desc clamp-3">{pr.description}</span>
-            <span className="blind-tags">{(pr.tags||[]).slice(0,3).map(t=><i key={t}>{t}</i>)}</span>
+  const dragRef=useRef(null);
+  const [active,setActive]=useState(0);
+  const [progress,setProgress]=useState(0);
+  const step=()=>{ const el=trackRef.current; const card=el?.firstElementChild;
+    return card?card.getBoundingClientRect().width+24:360; };
+  const goTo=i=>{ const el=trackRef.current; if(!el) return;
+    el.scrollTo({left:i*step(),behavior:reducedMotion()?'auto':'smooth'}); };
+  const scrollBy=dir=>goTo(Math.max(0,Math.min(items.length-1,active+dir)));
+  useEffect(()=>{ const el=trackRef.current; if(!el) return;
+    let raf=0;
+    const onScroll=()=>{ if(raf) return; raf=requestAnimationFrame(()=>{ raf=0;
+      const max=el.scrollWidth-el.clientWidth;
+      setProgress(max>0?Math.min(1,el.scrollLeft/max):0);
+      setActive(max>0&&el.scrollLeft>=max-4?items.length-1:Math.max(0,Math.min(items.length-1,Math.round(el.scrollLeft/step()))));
+    }); };
+    el.addEventListener('scroll',onScroll,{passive:true}); onScroll();
+    return ()=>{ el.removeEventListener('scroll',onScroll); cancelAnimationFrame(raf); };
+  },[items.length]);
+  // Desktop drag-to-scroll (pointer fine only); a real drag suppresses the
+  // click that follows so cards don't open accidentally.
+  const onPointerDown=e=>{ if(e.pointerType!=='mouse'||e.button!==0) return;
+    const el=trackRef.current; dragRef.current={x:e.clientX,left:el.scrollLeft,moved:false}; };
+  const onPointerMove=e=>{ const d=dragRef.current; if(!d) return;
+    const dx=e.clientX-d.x;
+    if(Math.abs(dx)>6){ d.moved=true; trackRef.current.classList.add('dragging'); }
+    if(d.moved) trackRef.current.scrollLeft=d.left-dx; };
+  const endDrag=()=>{ const d=dragRef.current; dragRef.current=null;
+    trackRef.current?.classList.remove('dragging');
+    if(d?.moved){ const kill=ev=>{ ev.preventDefault(); ev.stopPropagation(); };
+      addEventListener('click',kill,{capture:true,once:true});
+      setTimeout(()=>removeEventListener('click',kill,{capture:true}),350); } };
+  const onKeyDown=e=>{ if(e.key==='ArrowRight'){ e.preventDefault(); scrollBy(1); }
+    if(e.key==='ArrowLeft'){ e.preventDefault(); scrollBy(-1); } };
+  return <div className="container show-wrap reveal">
+    <div className="show-track" ref={trackRef} role="region" aria-roledescription="carousel"
+      aria-label="Featured projects" tabIndex={0} onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+      onPointerUp={endDrag} onPointerCancel={endDrag} onPointerLeave={endDrag}>
+      {items.map((pr,i)=><article key={pr.id} className="show-card" aria-label={pr.title}>
+        <Link to={`/projects/${pr.id}`} navigate={navigate} className="show-card-link" data-cursor="View" draggable={false}>
+          <span className="show-cover"><ShowcaseCover project={pr} index={i}/></span>
+          <span className="show-body">
+            <span className="show-meta"><span className="show-cat">{pr.category}</span>
+              {pr.date && <span className="show-date">{fmtDate(pr.date)}</span>}</span>
+            <span className="show-title">{pr.title}</span>
+            <span className="show-desc clamp-2">{pr.description}</span>
+            {(pr.tags||[]).length>0 && <span className="show-tags">{pr.tags.slice(0,3).map(t=><i key={t}>{t}</i>)}</span>}
           </span>
-          <span className="blind-arrow" aria-hidden="true"><ArrowUpRight size={18}/></span>
         </Link>
-        <ShareBar compact url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} image={pr.image} labels={shareLabels}/>
+        <div className="show-foot">
+          <Link to={`/projects/${pr.id}`} navigate={navigate} className="show-view">View project <span className="show-view-arrow"><ArrowUpRight size={16}/></span></Link>
+          <ShareBar compact url={`${siteOrigin()}/projects/${pr.id}`} title={pr.title} text={pr.description} image={pr.image} labels={shareLabels}/>
+        </div>
       </article>)}
     </div>
-    <div className="blinds-controls">
-      <button type="button" className="icon-circle" onClick={()=>scrollBy(-1)} aria-label="Previous projects">←</button>
-      <button type="button" className="icon-circle" onClick={()=>scrollBy(1)} aria-label="Next projects">→</button>
+    <div className="show-controls">
+      <div className="show-progress" aria-hidden="true"><span style={{transform:`scaleX(${items.length>1?Math.max(.12,progress):1})`}}/></div>
+      <div className="show-dots">{items.map((pr,i)=>
+        <button key={pr.id} type="button" className={i===active?'active':''} onClick={()=>goTo(i)}
+          aria-label={`Go to project ${i+1}: ${pr.title}`} aria-current={i===active||undefined}/>)}</div>
+      <div className="show-arrows">
+        <button type="button" className="icon-circle" onClick={()=>scrollBy(-1)} disabled={active===0} aria-label="Previous projects">←</button>
+        <button type="button" className="icon-circle" onClick={()=>scrollBy(1)} disabled={active>=items.length-1} aria-label="Next projects">→</button>
+      </div>
     </div>
   </div>;
 }
